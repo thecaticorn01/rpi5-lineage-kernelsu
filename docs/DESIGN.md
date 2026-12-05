@@ -119,13 +119,18 @@ raspberry-vanilla release string is `6.18.62-...-v8-16k`, which has **no
   module"* (`ksud`'s `get_current_kmi()` returns an error);
 * per-KMI assets and some root apps report "kernel doesn't match".
 
-`integrate-ksu.sh` therefore sets `CONFIG_LOCALVERSION="-android17-v8-16k"` and
-turns off `CONFIG_LOCALVERSION_AUTO`, and `build-kernel.sh` drops
-`--config=stamp`. `scripts/setlocalversion` always folds `CONFIG_LOCALVERSION`
-into the release string (`${KERNELVERSION}${file_localversion}${config_localversion}...`),
-so the kernel now reports **`6.18.62-android17-v8-16k`**, which parses to the KMI
-**`android17-6.18`** (ACK branch `common-android17-6.18-lts`). Dropping the stamp
-and AUTO keeps the build git hash and `-dirty` out of the string.
+`integrate-ksu.sh` therefore sets `CONFIG_LOCALVERSION="-android17-v8-16k"`.
+`scripts/setlocalversion` always folds `CONFIG_LOCALVERSION` into the release
+string (`${KERNELVERSION}${file_localversion}${config_localversion}...`), so the
+kernel now reports **`6.18.62-g<sha>-android17-v8-16k`**, which parses to the KMI
+**`android17-6.18`** (ACK branch `common-android17-6.18-lts`).
+
+`--config=stamp` stays on (the defconfig needs `CONFIG_MODULE_SCMVERSION=y`, and
+Kleaf's `check_defconfig` fails without it), so the scm `-g<sha>` prefix is
+expected and normal for a GKI kernel. To keep the string clean,
+`build-kernel.sh` commits the integrated tree before building, so the stamp sees
+no uncommitted changes and does not append `-dirty`. The `-g<sha>` does not
+affect KMI parsing (the regex matches `android17` wherever it lands).
 
 ## NoMount (FinaSU only)
 

@@ -57,6 +57,16 @@ git -C common reset --quiet --hard
 git -C common clean -fdq
 "$HERE/integrate-ksu.sh" "$WORK/common" "$ROOT_SOLUTION" ${KSU_REF:+"$KSU_REF"}
 
+# Commit the integrated tree so the kernel release string stays clean. With
+# --config=stamp, setlocalversion reads the git state at build time: an
+# uncommitted (dirty) tree yields 6.18.62-g<sha>-dirty-android17-v8-16k, a
+# committed one yields 6.18.62-g<sha>-android17-v8-16k (the -g<sha> is normal for
+# a GKI kernel). The commit is local to this build checkout and never pushed.
+git -C common add -A
+git -C common -c user.email=build@localhost -c user.name=build \
+  commit -q -m "integrate $ROOT_SOLUTION (build)" || \
+  echo "[!] nothing to commit or commit failed; release string may show -dirty" >&2
+
 echo "[+] Building //common:rpi5 with Kleaf"
 # --config=stamp is required: android_rpi5_defconfig expects CONFIG_MODULE_SCMVERSION=y
 # and Kleaf's check_defconfig fails without the stamp. The GKI-style KMI token comes

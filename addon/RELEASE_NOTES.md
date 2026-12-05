@@ -16,7 +16,7 @@ Flash **`@ROOT@-kernel-rpi5-<date>-restore.zip`** the same way. It restores the 
 
 ### Troubleshooting
 
-* **Manager says "Not installed".** Check *Settings → About tablet → Android version → Kernel version*. Our kernels show `6.18.62-android17-v8-16k`. If you see something else, the add-on wasn't applied; flash it again. If you see that, make sure the manager is the APK from this release. FinaSU add-ons built before 2026-12-02 had this bug (the kernel didn't trust the FinaSU manager); flash a newer one directly over it.
+* **Manager says "Not installed".** Check *Settings → About tablet → Android version → Kernel version*. Our kernels show a version containing `-android17-` (e.g. `6.18.62-g<hash>-android17-v8-16k`). If you see something else, the add-on wasn't applied; flash it again. If you see that, make sure the manager is the APK from this release. FinaSU add-ons built before 2026-12-02 had this bug (the kernel didn't trust the FinaSU manager); flash a newer one directly over it.
 * **Flashing a newer add-on over an older one is fine.** The installer sees the root kernel already installed and keeps the original LineageOS kernel backup, so the restore zip still brings back the stock kernel.
 
 ### NoMount (FinaSU only)

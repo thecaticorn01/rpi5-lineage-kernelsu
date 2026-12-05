@@ -48,8 +48,8 @@ The fastest way to LineageOS 24.0 with BakaSU root on a Pi 5:
 4. Optional: flash `SUSFS-LKM-rpi5-*.zip` (in the same release) as a module
    in that manager to add [SUSFS](susfs-lkm/README.md) root hiding.
 
-The kernel reports `6.18.62-android17-v8-16k`, a GKI-style string so root
-managers can match it (KMI `android17-6.18`). FinaSU's NoMount driver is built
+The kernel reports a GKI-style string like `6.18.62-g<hash>-android17-v8-16k`
+so root managers can match it (KMI `android17-6.18`). FinaSU's NoMount driver is built
 in. SUSFS on 6.18 is experimental (loadable module only; upstream has no native
 6.18 patch yet) — see [susfs-lkm/README.md](susfs-lkm/README.md).
 
