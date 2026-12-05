@@ -166,7 +166,7 @@ jobs:
             echo "- $ROOT_NAME ref: \`$KSU_REF\`, kernel ref: \`$RPI_KERNEL_REV\`"
             echo "- $ROOT_NAME symbols linked: $n"
             echo "- Trusted manager certificate (sha256): \`$MANAGER_CERT_HASH\`"
-            [ "$ROOT" = finasu ] && echo "- NoMount VFS driver: built-in (CONFIG_NOMOUNT=y)"
+            if [ "$ROOT" = finasu ]; then echo "- NoMount VFS driver: built-in (CONFIG_NOMOUNT=y)"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build recovery add-on zips
