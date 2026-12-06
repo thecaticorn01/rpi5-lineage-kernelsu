@@ -178,6 +178,26 @@ sed -i 's/^CONFIG_LOCALVERSION="-v8-16k"/CONFIG_LOCALVERSION="-android17-v8-16k"
 grep -q '^CONFIG_LOCALVERSION="-android17-v8-16k"$' "$DEFCONFIG" || {
   echo "[!] could not set android17 CONFIG_LOCALVERSION in $(basename "$DEFCONFIG")" >&2; exit 1; }
 echo "[+] Kernel release string set to GKI-style -android17- (KMI android17-6.18)"
+
+# Enable CONFIG_BOOT_CONFIG=y. The SUSFS LKM (and GKI-targeting hiding modules in
+# general) read the kernel's static `saved_boot_config` pointer to spoof
+# /proc/bootconfig; its loader resolves that symbol by name from /proc/kallsyms
+# (KALLSYMS_ALL=y lists statics). But the symbol only exists when
+# CONFIG_BOOT_CONFIG=y compiles fs/proc/bootconfig.c. GKI's own gki_defconfig has
+# it on; raspberry-vanilla ships it off, so on our kernel the symbol is absent and
+# `susfs_insmod` fails with init_module errno 2 (ENOENT, "Unknown symbol in
+# module"). Its only dependency, BLK_DEV_INITRD, is already =y, so enabling it is
+# safe and restores GKI parity. Replace the "is not set" line so check_defconfig
+# sees a single, consistent assertion.
+if grep -q '^# CONFIG_BOOT_CONFIG is not set$' "$DEFCONFIG"; then
+  sed -i 's/^# CONFIG_BOOT_CONFIG is not set$/CONFIG_BOOT_CONFIG=y/' "$DEFCONFIG"
+elif ! grep -q '^CONFIG_BOOT_CONFIG=y$' "$DEFCONFIG"; then
+  echo 'CONFIG_BOOT_CONFIG=y' >> "$DEFCONFIG"
+fi
+grep -q '^CONFIG_BOOT_CONFIG=y$' "$DEFCONFIG" || {
+  echo "[!] could not enable CONFIG_BOOT_CONFIG in $(basename "$DEFCONFIG")" >&2; exit 1; }
+echo "[+] Enabled CONFIG_BOOT_CONFIG=y (SUSFS LKM needs kernel symbol saved_boot_config)"
+
 cat "$HERE/$VARIANT.config" >> "$DEFCONFIG"
 echo "[+] Enabled $NAME in $(basename "$DEFCONFIG")"
 

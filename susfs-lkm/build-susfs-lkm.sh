@@ -71,6 +71,35 @@ echo "[+] Building susfs_guard_lkm.ko against //common:rpi5"
 KO="$KWS/bazel-bin/susfs_lkm/susfs_guard_lkm/susfs_guard_lkm.ko"
 [ -f "$KO" ] || { echo "susfs_guard_lkm.ko not produced" >&2; exit 1; }
 
+# 3b. Symbol-resolvability guard. --debug_modpost_warn lets the .ko ship with
+# undefined symbols that susfs_insmod resolves by NAME from /proc/kallsyms at load
+# time (KALLSYMS_ALL=y lists even static symbols). So every undefined symbol in the
+# .ko must actually exist in the kernel we just built, or init_module fails with
+# errno 2 (ENOENT, "Unknown symbol in module") and the module card shows
+# "susfs_insmod rc=2". The kernel's System.map is the authoritative name set. This
+# catches a kernel config that drops a symbol the module needs (e.g.
+# saved_boot_config when CONFIG_BOOT_CONFIG=n) at build time instead of on-device.
+SYSMAP="$KWS/bazel-bin/common/rpi5/System.map"
+NM="$(ls "$KWS"/prebuilts/clang/host/linux-x86/clang-*/bin/llvm-nm 2>/dev/null | tail -1)"
+[ -x "$NM" ] || NM="$(command -v llvm-nm || command -v nm || true)"
+if [ -f "$SYSMAP" ] && [ -n "$NM" ]; then
+  GUARD="$(mktemp -d)"
+  "$NM" -u "$KO" | awk 'NF{print $NF}' | sort -u > "$GUARD/und.txt"
+  awk '{print $3}' "$SYSMAP" | sort -u > "$GUARD/ksyms.txt"
+  MISSING="$(comm -23 "$GUARD/und.txt" "$GUARD/ksyms.txt")"
+  rm -rf "$GUARD"
+  if [ -n "$MISSING" ]; then
+    echo "[!] susfs_guard_lkm.ko needs kernel symbols this kernel does not provide:" >&2
+    echo "$MISSING" | sed 's/^/        /' >&2
+    echo "[!] it would fail to load (susfs_insmod -> init_module ENOENT). Enable the" >&2
+    echo "    kernel config that defines them (see kernel/integrate-ksu.sh)." >&2
+    exit 1
+  fi
+  echo "[+] symbol guard: all undefined .ko symbols resolve against the kernel System.map"
+else
+  echo "[!] symbol-resolvability guard skipped (System.map or nm not found)" >&2
+fi
+
 # 4. Build the arm64 loader.
 STAGE="$(mktemp -d)"
 mkdir -p "$STAGE/ko"

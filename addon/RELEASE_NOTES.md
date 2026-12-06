@@ -29,12 +29,16 @@ the built-in driver avoids that entirely. (BakaSU has no NoMount; ignore this.)
 
 ### SUSFS (optional)
 
-SUSFS hides root traces from apps that look for them. **This is experimental on
-this kernel.** Native in-kernel SUSFS (`CONFIG_KSU_SUSFS`) needs an upstream
-`susfs4ksu` kernel patch, and upstream currently has no patch for Android 17 /
-Linux 6.18 (it tops out at `android16-6.12`). SUSFS therefore ships only as a
-**loadable module** (`SUSFS-LKM-rpi5-<date>.zip`), via the 6.18-capable
-`susfs4ksu-for-lkm` port.
+SUSFS hides root traces from apps that look for them. Native in-kernel SUSFS
+(`CONFIG_KSU_SUSFS`) needs an upstream `susfs4ksu` kernel patch, and upstream
+currently has no patch for Android 17 / Linux 6.18 (it tops out at
+`android16-6.12`). SUSFS therefore ships as a **loadable module**
+(`SUSFS-LKM-rpi5-<date>.zip`), via the 6.18-capable `susfs4ksu-for-lkm` port.
+
+> An earlier build failed to load with `load failed ... susfs_insmod rc=2`: the
+> module reads the kernel's `saved_boot_config` symbol, which only exists when
+> `CONFIG_BOOT_CONFIG=y`, and that was off. The kernel now enables it (GKI does
+> too), so use a build dated after this note.
 
 1. Install @ROOT@ as above and reboot.
 2. In the @ROOT@ manager, open **Modules → Install from storage** and pick

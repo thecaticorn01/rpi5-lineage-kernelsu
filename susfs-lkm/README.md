@@ -14,13 +14,14 @@ Until it can, SUSFS ships as a **loadable module** via the 6.18-capable
 KernelSU module — no kernel patch, and the same module works with both BakaSU
 and FinaSU.
 
-> **Experimental.** The LKM does deep, kernel-layout-sensitive runtime symbol
-> resolution (static-call LSM table, BTF), so it is the part most likely to fail
-> to load on a given build. If the module card shows `❌`, the loader records the
-> reason in `/data/adb/modules/susfs_guard_lkm/load.log` (and, on a timeout,
-> `/data/adb/susfsload_timeout_dmesg.log`); attach those to an issue. Nothing else
-> in the add-on depends on SUSFS loading. When upstream ships a 6.18 patch,
-> native `CONFIG_KSU_SUSFS` (no LKM) is the better route.
+> **Third-party port.** The LKM does deep, kernel-layout-sensitive runtime symbol
+> resolution (static-call LSM table, BTF), so it is the least simple piece here.
+> The known `susfs_insmod rc=2` load failure (the kernel lacked `saved_boot_config`)
+> is fixed by enabling `CONFIG_BOOT_CONFIG=y`. If a future build still shows `❌`,
+> the loader records the reason in `/data/adb/modules/susfs_guard_lkm/load.log`
+> (and, on a timeout, `/data/adb/susfsload_timeout_dmesg.log`); attach those to an
+> issue. Nothing else in the add-on depends on SUSFS loading. When upstream ships a
+> 6.18 patch, native `CONFIG_KSU_SUSFS` (no LKM) is the better route.
 
 ## How it is built
 
@@ -36,7 +37,16 @@ the result matches exactly:
   few symbols the kernel does not export (`mnt_id_xa`, `saved_boot_config`,
   `init_mm`, `__set_fixmap`, ...); these stay undefined in the `.ko` and are
   patched in from `/proc/kallsyms` by the `susfs_insmod` loader before
-  `init_module`. KernelSU-family managers load it the same way.
+  `init_module`. KernelSU-family managers load it the same way. This only works
+  if each such symbol actually exists in the running kernel. `saved_boot_config`
+  is `static` in `fs/proc/bootconfig.c` and only exists when
+  `CONFIG_BOOT_CONFIG=y`; raspberry-vanilla shipped it off, so the module used to
+  fail with `init_module` errno 2 (`ENOENT`) and the card showed `susfs_insmod
+  rc=2`. `kernel/integrate-ksu.sh` now turns `CONFIG_BOOT_CONFIG=y` on (GKI has it
+  on anyway), and this script then runs a **symbol guard**: it compares every
+  undefined `.ko` symbol against the kernel's `System.map` and fails the build if
+  any is missing — so a kernel that would reject the module is caught here, not on
+  a device.
 * `overlay/rpi5_ns_import.c` adds `MODULE_IMPORT_NS(...)` for this ACK's VFS
   symbol namespace (`ANDROID_GKI_VFS_internal_..._NOT_a_driver`), which upstream
   imports under the unprefixed mainline name. Nothing in the upstream sources is

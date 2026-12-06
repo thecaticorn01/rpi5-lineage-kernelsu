@@ -164,10 +164,27 @@ SUSFS is therefore shipped as a **loadable module** instead, via the
 `inforcqb/susfs4ksu-for-lkm` port, which does support 6.18+. It is built against
 our own kernel (Kleaf `kernel_module`), so vermagic and symbol CRCs match; one
 module works for both BakaSU and FinaSU and applies no rules until configured in
-the manager. See [../susfs-lkm/README.md](../susfs-lkm/README.md). The LKM does
-deep, layout-sensitive runtime symbol resolution (static-call LSM table, BTF), so
-it is the least robust piece here: if it fails to load, the loader writes the
-reason to `/data/adb/modules/susfs_guard_lkm/load.log` and, on a timeout,
+the manager. See [../susfs-lkm/README.md](../susfs-lkm/README.md).
+
+The `.ko` ships with a handful of **undefined** symbols on purpose: the
+`susfs_insmod` loader resolves them by name from `/proc/kallsyms` (the kernel has
+`CONFIG_KALLSYMS_ALL=y`, so even `static` symbols are listed) and rewrites them to
+absolute addresses before `init_module`. That only works if the symbol actually
+exists in the running kernel. One of them, `saved_boot_config` (used to spoof
+`/proc/bootconfig`), is `static` in `fs/proc/bootconfig.c` and only compiled when
+`CONFIG_BOOT_CONFIG=y`. GKI's `gki_defconfig` sets that; raspberry-vanilla shipped
+it **off**, so the symbol was absent and the module failed to load with
+`init_module` errno 2 (`ENOENT`, "Unknown symbol in module") — the manager card
+showed `load failed ... susfs_insmod rc=2`. `kernel/integrate-ksu.sh` now enables
+`CONFIG_BOOT_CONFIG=y` for both variants (its only dependency, `BLK_DEV_INITRD`,
+is already on), restoring GKI parity. To stop this class of regression reaching a
+device, `susfs-lkm/build-susfs-lkm.sh` has a build-time guard that fails the build
+if any undefined `.ko` symbol is missing from the kernel's `System.map`.
+
+The LKM still does deep, layout-sensitive runtime symbol resolution (static-call
+LSM table, BTF), so it remains the least simple piece here. If it ever fails to
+load, the loader writes the reason to
+`/data/adb/modules/susfs_guard_lkm/load.log` and, on a timeout,
 `/data/adb/susfsload_timeout_dmesg.log`. When upstream ships an `android17-6.18`
 SUSFS patch, switching to native `CONFIG_KSU_SUSFS` (no LKM) is preferable.
 
