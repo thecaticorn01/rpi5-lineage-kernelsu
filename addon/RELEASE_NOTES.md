@@ -16,7 +16,7 @@ Flash **`@ROOT@-kernel-rpi5-<date>-restore.zip`** the same way. It restores the 
 
 ### Troubleshooting
 
-* **Manager says "Not installed".** Check *Settings → About tablet → Android version → Kernel version*. Our kernels show a version containing `-android17-` (e.g. `6.18.62-g<hash>-android17-v8-16k`). If you see something else, the add-on wasn't applied; flash it again. If you see that, make sure the manager is the APK from this release. FinaSU add-ons built before 2026-12-02 had this bug (the kernel didn't trust the FinaSU manager); flash a newer one directly over it.
+* **Manager says "Not installed".** Check *Settings → About tablet → Android version → Kernel version*. Our kernels show a version containing `-android17-` (e.g. `6.18.66-g<hash>-android17-v8-16k`). If you see something else, the add-on wasn't applied; flash it again. If you see that, make sure the manager is the APK from this release. FinaSU add-ons built before 2026-12-02 had this bug (the kernel didn't trust the FinaSU manager); flash a newer one directly over it.
 * **Flashing a newer add-on over an older one is fine.** The installer sees the root kernel already installed and keeps the original LineageOS kernel backup, so the restore zip still brings back the stock kernel.
 
 ### NoMount (FinaSU only)
@@ -64,7 +64,7 @@ the add-on are unaffected if SUSFS does not load.
 
 * Use one root solution at a time (@ROOT@ *or* @OTHER@): each add-on replaces the kernel. To switch, just flash the other add-on (and install its manager app); the original kernel backup is kept.
 * After updating LineageOS with an OTA, flash the add-on again; OTAs replace the kernel.
-* Built for the LineageOS 24.0 builds of **20261118**, which also use Linux 6.18.62. If a newer LineageOS build uses a newer kernel, wait for a matching add-on.
+* This add-on tracks the latest raspberry-vanilla kernel (currently Linux **6.18.66**), the same source KonstaKANG's LineageOS 24.0 images are built from. Flash the add-on whose kernel version matches (or is newer than) your LineageOS build; new kernels are built and released automatically.
 * Root lowers device security. Grant it only to apps you trust.
 
 ### Files

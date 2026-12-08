@@ -1,0 +1,124 @@
+name: Kernel auto-update
+
+# Watches the upstream raspberry-vanilla kernel source (the branch KonstaKANG's
+# Raspberry Pi 5 kernel is built from). When upstream moves to a new commit and
+# then stays quiet for DEBOUNCE_MINUTES, this bumps the pinned revision in
+# kernel/KERNEL_REV and kicks off the Kernel workflow with release = true, so a
+# new patched kernel ZIP is built and released automatically.
+#
+# Debounce (the "wait, and reset the timer on every new commit" the request asks
+# for): each poll reads the latest upstream commit and its timestamp. We only act
+# once that commit is at least DEBOUNCE_MINUTES old, i.e. upstream has been quiet
+# for that long. A fresh commit during the window moves the timestamp forward, so
+# the clock effectively restarts and a burst of commits yields a single rebuild.
+# This is stateless - no timer to store; the upstream commit time IS the timer.
+
+on:
+  schedule:
+    # Every 10 minutes. GitHub may delay or coalesce scheduled runs under load,
+    # so treat this as "about every 10-15 min", which is fine: the debounce is
+    # based on the commit timestamp, not on the poll cadence.
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild the current upstream tip now, skipping the debounce wait
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # commit the KERNEL_REV bump
+  actions: write    # dispatch the Kernel build/release workflow
+
+concurrency:
+  group: kernel-autoupdate
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: raspberry-vanilla/android_kernel_brcm_rpi
+  UPSTREAM_BRANCH: android-17.0
+  DEBOUNCE_MINUTES: '10'
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    # Don't run on forks (scheduled workflows run on the default branch of every
+    # fork otherwise). Pin to this repository.
+    if: github.repository == 'thecaticorn01/rpi5-lineage-kernelsu'
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check upstream and, once it is quiet, bump + build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          pinned="$(grep -oiE '[0-9a-f]{40}' kernel/KERNEL_REV | head -1 || true)"
+          [ -n "$pinned" ] || { echo "::error::no SHA found in kernel/KERNEL_REV"; exit 1; }
+          echo "pinned (building now): $pinned"
+
+          # Latest upstream commit on the tracked branch + its commit time.
+          # $UPSTREAM is public, so the Actions token can read it.
+          read -r up_sha up_date < <(
+            gh api "repos/$UPSTREAM/commits/$UPSTREAM_BRANCH" \
+              --jq '[.sha, .commit.committer.date] | @tsv'
+          )
+          echo "upstream tip:          $up_sha  ($up_date)"
+
+          if [ "$up_sha" = "$pinned" ]; then
+            echo "Already pinned to the latest upstream commit - nothing to do."
+            exit 0
+          fi
+
+          # --- debounce -------------------------------------------------------
+          now=$(date -u +%s)
+          commit_ts=$(date -u -d "$up_date" +%s)
+          age=$(( now - commit_ts ))
+          window=$(( DEBOUNCE_MINUTES * 60 ))
+          echo "new upstream commit is ${age}s old (debounce window ${window}s)"
+
+          if [ "${{ inputs.force }}" != "true" ] && [ "$age" -lt "$window" ]; then
+            echo "Upstream changed less than ${DEBOUNCE_MINUTES} min ago. Waiting for the"
+            echo "quiet period; a newer commit will restart it. Will re-check next poll."
+            exit 0
+          fi
+
+          # --- debounce satisfied (or forced): pin + release ------------------
+          # Record the version for a readable commit message / pin file. Cosmetic
+          # only, so never let it block the bump (|| true, default "unknown").
+          ver="$(gh api "repos/$UPSTREAM/contents/Makefile?ref=$up_sha" \
+                   -H 'Accept: application/vnd.github.raw' 2>/dev/null \
+                 | awk -F' *= *' '/^VERSION/{v=$2} /^PATCHLEVEL/{p=$2} /^SUBLEVEL/{s=$2} END{print v"."p"."s}' \
+                 || true)"
+          [ -n "$ver" ] && [ "$ver" != ".." ] || ver="unknown"
+          echo "upstream version: Linux ${ver}"
+
+          cat > kernel/KERNEL_REV <<EOF
+          # Pinned raspberry-vanilla/android_kernel_brcm_rpi commit to build the kernel from
+          # (branch ${UPSTREAM_BRANCH}). This is the single source of truth for the kernel
+          # version; the build reads the 40-char SHA below and ignores the comment lines.
+          #
+          # .github/workflows/kernel-autoupdate.yml bumps this automatically when upstream
+          # publishes a newer kernel. To pin by hand, replace the SHA (and update the
+          # version note) and either run the Kernel workflow or push this change.
+          #
+          # Linux ${ver}
+          ${up_sha}
+          EOF
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add kernel/KERNEL_REV
+          git commit -m "kernel: auto-bump to ${up_sha:0:12} (Linux ${ver}, upstream ${UPSTREAM_BRANCH})"
+          git push
+
+          # Start the build + release. A push made with GITHUB_TOKEN does not itself
+          # start another workflow (GitHub's loop guard), so the build is dispatched
+          # explicitly here. Passing kernel_ref pins the exact SHA regardless of any
+          # later upstream change before the build checks out.
+          gh workflow run kernel.yml \
+            --ref "$GITHUB_REF_NAME" \
+            -f kernel_ref="$up_sha" \
+            -f release=true
+          echo "Dispatched Kernel workflow (release) for ${up_sha} / Linux ${ver}."

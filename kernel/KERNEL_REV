@@ -1,0 +1,10 @@
+# Pinned raspberry-vanilla/android_kernel_brcm_rpi commit to build the kernel from
+# (branch android-17.0). This is the single source of truth for the kernel version;
+# the build reads the 40-char SHA below and ignores the comment lines.
+#
+# .github/workflows/kernel-autoupdate.yml bumps this automatically when upstream
+# publishes a newer kernel. To pin by hand, replace the SHA (and update the
+# version note) and either run the Kernel workflow or push this change.
+#
+# Linux 6.18.66
+17ccd78bb7ceb1b822ae20e5f4c3f7731ba00b11

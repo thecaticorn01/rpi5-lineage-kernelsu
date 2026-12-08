@@ -30,8 +30,8 @@ on:
         default: master
         type: string
       kernel_ref:
-        description: raspberry-vanilla/android_kernel_brcm_rpi branch or commit
-        default: android-17.0
+        description: Kernel branch/commit (blank = pinned kernel/KERNEL_REV)
+        default: ''
         type: string
       release:
         description: Publish GitHub releases with the add-on zips
@@ -69,9 +69,21 @@ jobs:
       ROOT_OTHER: ${{ matrix.root == 'finasu' && 'BakaSU' || 'FinaSU' }}
       ROOT_REPO: ${{ matrix.root == 'finasu' && 'LyraVoid/FinaSU' || 'Baka-SU/BakaSU' }}
       KSU_REF: ${{ matrix.root == 'finasu' && (inputs.finasu_ref || 'master') || (inputs.bakasu_ref || 'main') }}
-      RPI_KERNEL_REV: ${{ inputs.kernel_ref || 'android-17.0' }}
+      RPI_KERNEL_REV: ${{ inputs.kernel_ref || '' }}
     steps:
       - uses: actions/checkout@v5
+
+      - name: Resolve kernel revision
+        run: |
+          # Use the dispatch input if given, otherwise the pinned SHA in
+          # kernel/KERNEL_REV (comment lines are ignored; the 40-char hex is read).
+          REV="$RPI_KERNEL_REV"
+          if [ -z "$REV" ]; then
+            REV="$(grep -oiE '[0-9a-f]{40}' kernel/KERNEL_REV | head -1)"
+          fi
+          [ -n "$REV" ] || { echo "::error::no kernel revision (empty input and no SHA in kernel/KERNEL_REV)"; exit 1; }
+          echo "RPI_KERNEL_REV=$REV" >> "$GITHUB_ENV"
+          echo "Building kernel revision: $REV"
 
       - name: Free disk space
         run: |

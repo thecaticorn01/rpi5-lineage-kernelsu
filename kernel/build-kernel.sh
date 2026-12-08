@@ -48,6 +48,16 @@ if [ ! -d .repo ]; then
   curl -fsSL "$RPI_KERNEL_MANIFEST" \
     | sed 's|name="raspberry-vanilla/android_kernel_brcm_rpi" remote="github" revision="android-17.0"|name="raspberry-vanilla/android_kernel_brcm_rpi" remote="github" revision="'"${RPI_KERNEL_REV:-android-17.0}"'"|' \
     > .repo/local_manifests/manifest_brcm_rpi.xml
+  # Fail loudly if the pin did not take (e.g. upstream changed the manifest's
+  # default revision string): otherwise we would silently build android-17.0's
+  # tip instead of the revision we were asked for.
+  if [ -n "${RPI_KERNEL_REV:-}" ] && [ "${RPI_KERNEL_REV}" != android-17.0 ]; then
+    grep -q "name=\"raspberry-vanilla/android_kernel_brcm_rpi\"[^>]*revision=\"${RPI_KERNEL_REV}\"" \
+      .repo/local_manifests/manifest_brcm_rpi.xml || {
+      echo "[!] could not pin android_kernel_brcm_rpi to '${RPI_KERNEL_REV}' (manifest format changed?)" >&2
+      exit 1; }
+    echo "[+] Pinned android_kernel_brcm_rpi to ${RPI_KERNEL_REV}"
+  fi
 fi
 echo "[+] Syncing kernel sources"
 repo sync -c -j"$(nproc)" --no-tags --fail-fast

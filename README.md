@@ -12,7 +12,7 @@ This repository adds:
 
 | Component | What this repo adds |
 |---|---|
-| **Kernel** | Linux 6.18.62 (`raspberry-vanilla/android_kernel_brcm_rpi`), built with Google's Kleaf toolchain, with **BakaSU** (`CONFIG_KSU=y`, tracepoint hooks) built in |
+| **Kernel** | Linux 6.18.66 (`raspberry-vanilla/android_kernel_brcm_rpi`, pinned in [`kernel/KERNEL_REV`](kernel/KERNEL_REV)), built with Google's Kleaf toolchain, with **BakaSU** (`CONFIG_KSU=y`, tracepoint hooks) built in |
 | **LineageOS device** | `lineage_rpi5` product on top of `android_device_brcm_rpi5` (wifi-only tablet config, LineageOS apps/settings/updater) |
 | **Recovery** | LineageOS recovery as `ramdisk-recovery.img` in the boot partition, reachable from Android (*Reboot → Recovery*), with `adb reboot recovery`, or with GPIO21 held low at power-on |
 | **Root manager** | `vendor/bakasu`, which can bundle the BakaSU manager app into the ROM |
@@ -48,10 +48,16 @@ The fastest way to LineageOS 24.0 with BakaSU root on a Pi 5:
 4. Optional: flash `SUSFS-LKM-rpi5-*.zip` (in the same release) as a module
    in that manager to add [SUSFS](susfs-lkm/README.md) root hiding.
 
-The kernel reports a GKI-style string like `6.18.62-g<hash>-android17-v8-16k`
+The kernel reports a GKI-style string like `6.18.66-g<hash>-android17-v8-16k`
 so root managers can match it (KMI `android17-6.18`). FinaSU's NoMount driver is built
 in. SUSFS on 6.18 is experimental (loadable module only; upstream has no native
 6.18 patch yet) — see [susfs-lkm/README.md](susfs-lkm/README.md).
+
+The exact upstream kernel commit is pinned in [`kernel/KERNEL_REV`](kernel/KERNEL_REV).
+A scheduled workflow ([`kernel-autoupdate.yml`](.github/workflows/kernel-autoupdate.yml))
+watches raspberry-vanilla for new kernel commits and, after a short quiet period,
+bumps that pin and auto-builds/releases a fresh add-on, so the kernel stays current
+on its own.
 
 Step-by-step instructions are in [addon/RELEASE_NOTES.md](addon/RELEASE_NOTES.md).
 KonstaKANG asks that his builds not be mirrored, so this repo never

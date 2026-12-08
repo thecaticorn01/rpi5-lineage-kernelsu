@@ -112,7 +112,7 @@ all `.ko` files together. `setup-source.sh` then replaces the whole content of
 
 KernelSU-family tools derive a *KMI* (`androidNN-X.YY`) from the kernel release
 string by matching the pattern `(\d+\.\d+)...(android\d+)`. The stock
-raspberry-vanilla release string is `6.18.62-...-v8-16k`, which has **no
+raspberry-vanilla release string is `6.18.66-...-v8-16k`, which has **no
 `androidNN` token**, so every KMI-keyed lookup fails:
 
 * FinaSU's NoMount shows *"the kernel version could not be matched to a NoMount
@@ -122,7 +122,7 @@ raspberry-vanilla release string is `6.18.62-...-v8-16k`, which has **no
 `integrate-ksu.sh` therefore sets `CONFIG_LOCALVERSION="-android17-v8-16k"`.
 `scripts/setlocalversion` always folds `CONFIG_LOCALVERSION` into the release
 string (`${KERNELVERSION}${file_localversion}${config_localversion}...`), so the
-kernel now reports **`6.18.62-g<sha>-android17-v8-16k`**, which parses to the KMI
+kernel now reports **`6.18.66-g<sha>-android17-v8-16k`**, which parses to the KMI
 **`android17-6.18`** (ACK branch `common-android17-6.18-lts`).
 
 `--config=stamp` stays on (the defconfig needs `CONFIG_MODULE_SCMVERSION=y`, and
@@ -187,6 +187,34 @@ load, the loader writes the reason to
 `/data/adb/modules/susfs_guard_lkm/load.log` and, on a timeout,
 `/data/adb/susfsload_timeout_dmesg.log`. When upstream ships an `android17-6.18`
 SUSFS patch, switching to native `CONFIG_KSU_SUSFS` (no LKM) is preferable.
+
+## Kernel version pinning and auto-update
+
+The kernel source commit is pinned in `kernel/KERNEL_REV` (a 40-char SHA from
+`raspberry-vanilla/android_kernel_brcm_rpi`, branch `android-17.0`; comment lines
+are ignored). This is the single source of truth: the Kernel workflow reads it
+(unless a `kernel_ref` input overrides it) and `build-kernel.sh` pins the repo
+manifest to it, failing the build if the pin does not take. Pinning a SHA keeps
+builds reproducible and records exactly which upstream kernel each release used.
+
+`.github/workflows/kernel-autoupdate.yml` keeps the pin current. It is a
+scheduled poll (every ~10 min) that compares the upstream branch tip to the
+pinned SHA. When they differ it applies a **debounce**: it acts only once the
+newest upstream commit is at least `DEBOUNCE_MINUTES` (10) old, i.e. upstream has
+been quiet that long. Because the check uses the *commit timestamp*, a fresh
+commit during the window pushes the "quiet since" point forward and the wait
+effectively restarts — so a burst of commits collapses into one rebuild, with no
+timer state to store. Once the window passes it rewrites `kernel/KERNEL_REV`,
+commits it, and dispatches the Kernel workflow with `release = true`.
+
+The bump is committed with the default `GITHUB_TOKEN`, whose pushes deliberately
+do **not** trigger other workflows (GitHub's loop guard), so the build starts
+only from the explicit `workflow_dispatch` — never twice. The device KonstaKANG
+ships (`android_device_brcm_rpi5-kernel`) is built from this same source branch,
+so tracking the branch tip keeps our kernel matched to the LineageOS image the
+add-on is flashed over. Scheduled workflows run from the repository's default
+branch, so this file must live there to fire; it is also gated to this
+repository so forks do not build on their own schedule.
 
 ## Things to check first when bringing it up
 
