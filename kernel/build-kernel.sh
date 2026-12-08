@@ -60,7 +60,19 @@ if [ ! -d .repo ]; then
   fi
 fi
 echo "[+] Syncing kernel sources"
-repo sync -c -j"$(nproc)" --no-tags --fail-fast
+# Retry transient fetch errors (e.g. googlesource returning HTTP 503 on a single
+# project): --retry-fetches re-tries individual fetches, and the outer loop covers
+# a whole-sync abort, so an unattended auto-update build is not defeated by a
+# flaky mirror.
+synced=
+for attempt in 1 2 3; do
+  if repo sync -c -j"$(nproc)" --no-tags --fail-fast --retry-fetches=3; then
+    synced=1; break
+  fi
+  echo "[!] repo sync attempt $attempt failed; retrying in $((attempt*30))s" >&2
+  sleep $((attempt*30))
+done
+[ -n "$synced" ] || { echo "[!] repo sync failed after 3 attempts" >&2; exit 1; }
 
 echo "[+] Integrating $ROOT_SOLUTION"
 git -C common reset --quiet --hard
