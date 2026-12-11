@@ -29,9 +29,13 @@ printf '#!/bin/sh\nexec %s /bin/umount "$@"\n' "$SUDO" > "$T/bin/umount"
 chmod +x "$T/bin/mount" "$T/bin/umount"
 
 unzip -p "$ZIP" META-INF/com/google/android/update-binary > "$T/update-binary"
+# Variant recorded for the on-device updater; kept in a temp dir here so the
+# test never touches the real /data/adb.
+WANT_VARIANT="$(unzip -p "$ZIP" addon.prop | sed -n 's/^name=//p' | tr 'A-Z' 'a-z' | tr -d ' \r\n')"
 run() { # <zip>
   PATH="$T/bin:$PATH" BAKASU_MODEL_FILE="$T/model" BAKASU_BOOT_DEVICES="$T/boot" \
-    BAKASU_BACKUP_ROOT="$T/backup" sh "$T/update-binary" 3 1 "$1" | sed -n 's/^ui_print //p' | sed '/^$/d'
+    BAKASU_BACKUP_ROOT="$T/backup" BAKASU_OTA_STATE="$T/ota" \
+    sh "$T/update-binary" 3 1 "$1" | sed -n 's/^ui_print //p' | sed '/^$/d'
   return "${PIPESTATUS[0]}"
 }
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -40,7 +44,8 @@ printf 'Raspberry Pi 5 Model B Rev 1.0\0' > "$T/model"
 run "$ZIP" || fail "install exited non-zero"
 unzip -p "$ZIP" kernel/Image | cmp -s - "$T/boot/Image" || fail "kernel not installed"
 [ "$(cat "$T"/backup/*/Image)" = OLD-KERNEL ] || fail "backup missing"
-echo "PASS: install + backup"
+[ "$(cat "$T/ota/variant" 2>/dev/null)" = "$WANT_VARIANT" ] || fail "variant marker not recorded ($WANT_VARIANT)"
+echo "PASS: install + backup + variant marker ($WANT_VARIANT)"
 
 # Flashing an add-on over a root kernel (update / fixed build / switching
 # BakaSU <-> FinaSU) must keep the original stock backup as the restore target.

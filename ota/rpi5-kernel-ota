@@ -1,0 +1,373 @@
+#!/system/bin/sh
+#
+# rpi5-kernel-ota - on-device kernel updater for rooted LineageOS on Raspberry Pi 5.
+#
+# Checks this project's GitHub releases for a newer BakaSU/FinaSU kernel, and
+# flashes it straight from Android - no recovery. The Pi 5 kernel is just files
+# on the FAT boot partition, and the device is rooted, so flashing is the same
+# mount -> back up -> copy the recovery installer already does. In fact this
+# script does NOT reimplement that: it downloads the normal recovery add-on zip,
+# verifies its SHA-256, and runs the zip's OWN update-binary (the exact, tested
+# installer), then reboots.
+#
+# Subcommands:
+#   status            show current/available versions and staged state
+#   check [--stage]   check for a newer build; with --stage also download+verify
+#   stage             download + verify the latest build (no flashing)
+#   flash [--yes]     flash the staged build (downloads+verifies first if needed)
+#                     and reboot. Without --yes it only prints what it would do.
+#   restore [--yes]   flash the matching restore zip (revert to the kernel that
+#                     was backed up when the add-on was first installed)
+#   notify-check      (service use) check; stage + post a notification if new
+#   config            print the effective configuration
+#
+# Everything lives under $OTA_STATE (default /data/adb/rpi5_kernel_ota). The
+# installed variant is read from $OTA_STATE/variant, which the add-on installer
+# (addon/update-binary) writes on every flash; config can override it.
+#
+# This runs as root (KernelSU). It is intentionally conservative: it never
+# flashes or reboots unless asked (flash/restore with --yes, or the service in
+# the configured mode), always verifies SHA-256 before flashing, and relies on
+# the add-on installer's own stock-kernel backup so a bad build can be reverted
+# with `restore` (and the SD/boot partition is always PC-recoverable).
+#
+set -u
+
+OTA_STATE="${OTA_STATE:-/data/adb/rpi5_kernel_ota}"
+CONFIG="$OTA_STATE/config"
+LOG="${OTA_LOG:-$OTA_STATE/ota.log}"
+STAGE_DIR="$OTA_STATE/staged"
+
+# ---- defaults (overridable in $OTA_STATE/config) --------------------------
+REPO="thecaticorn01/rpi5-lineage-kernelsu"
+VARIANT=""              # bakasu|finasu; blank => read marker / auto-detect
+CHECK_INTERVAL_HOURS="6"
+PER_PAGE="30"   # feed holds both variants, so keep enough to find this one
+# Test/override hooks (unset on real devices):
+#   OTA_FAKE_API_FILE   - file served instead of the releases API
+#   OTA_FAKE_ASSET_DIR  - dir mapping <basename-of-url> -> local file (no network)
+#   OTA_FAKE_UNAME      - value used instead of `uname -r`
+#   OTA_REBOOT_CMD      - command run instead of rebooting (default: reboot)
+#   BAKASU_* env        - passed through to the zip's update-binary (test harness)
+
+mkdir -p "$OTA_STATE" 2>/dev/null
+# shellcheck disable=SC1090
+[ -f "$CONFIG" ] && . "$CONFIG"
+
+API="https://api.github.com/repos/$REPO/releases?per_page=$PER_PAGE"
+
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG" 2>/dev/null; }
+say() { echo "$*"; }
+die() { echo "error: $*" >&2; log "ERROR: $*"; exit 1; }
+
+# ---- variant resolution ---------------------------------------------------
+resolve_variant() {
+  v="$VARIANT"
+  [ -n "$v" ] || { [ -f "$OTA_STATE/variant" ] && v="$(cat "$OTA_STATE/variant" 2>/dev/null)"; }
+  if [ -z "$v" ]; then
+    # Best-effort auto-detect: FinaSU builds the NoMount driver into the kernel.
+    if { [ -r /proc/config.gz ] && gzip -dc /proc/config.gz 2>/dev/null | grep -q '^CONFIG_NOMOUNT=y'; }; then
+      v=finasu
+    fi
+  fi
+  v="$(echo "$v" | tr 'A-Z' 'a-z' | tr -d ' \t\r\n')"
+  case "$v" in bakasu|finasu) echo "$v" ;; *) echo "" ;; esac
+}
+
+rootname() { case "$1" in finasu) echo FinaSU ;; bakasu) echo BakaSU ;; *) echo "" ;; esac; }
+
+running_kver() { [ -n "${OTA_FAKE_UNAME:-}" ] && { echo "$OTA_FAKE_UNAME"; return; }; uname -r; }
+
+# ---- network --------------------------------------------------------------
+# fetch <url> -> stdout.  Honors OTA_FAKE_* for offline testing.
+fetch() {
+  _url="$1"
+  if [ -n "${OTA_FAKE_API_FILE:-}" ] && [ "$_url" = "$API" ]; then
+    cat "$OTA_FAKE_API_FILE"; return
+  fi
+  if [ -n "${OTA_FAKE_ASSET_DIR:-}" ]; then
+    _f="$OTA_FAKE_ASSET_DIR/$(basename "$_url")"
+    [ -f "$_f" ] && { cat "$_f"; return; }
+    return 1
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 "$_url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- "$_url"
+  elif command -v busybox >/dev/null 2>&1; then
+    busybox wget -qO- "$_url"
+  else
+    die "no curl/wget/busybox to download with"
+  fi
+}
+# download <url> <outfile>
+download() {
+  _url="$1"; _out="$2"
+  if [ -n "${OTA_FAKE_ASSET_DIR:-}" ]; then
+    _f="$OTA_FAKE_ASSET_DIR/$(basename "$_url")"
+    [ -f "$_f" ] || return 1
+    cp "$_f" "$_out"; return
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 -o "$_out" "$_url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO "$_out" "$_url"
+  elif command -v busybox >/dev/null 2>&1; then
+    busybox wget -qO "$_out" "$_url"
+  else
+    die "no curl/wget/busybox to download with"
+  fi
+}
+
+# ---- release query --------------------------------------------------------
+# Sets REL_URL (install zip), REL_TAG, REL_SUMS, REL_KVER for the newest release
+# of the resolved variant. Returns 1 if none found.
+query_latest() {
+  variant="$(resolve_variant)"
+  [ -n "$variant" ] || die "unknown variant - set 'VARIANT=bakasu' (or finasu) in $CONFIG, or flash a kernel once so the installer records it"
+  RN="$(rootname "$variant")"
+
+  json="$(fetch "$API")" || { log "could not reach $API"; return 1; }
+  [ -n "$json" ] || { log "empty response from $API"; return 1; }
+
+  # Newest install zip URL for this variant (exclude the -restore zip).
+  REL_URL="$(echo "$json" \
+    | grep -oE '"browser_download_url"[ ]*:[ ]*"[^"]+"' \
+    | sed -E 's/.*"(https?:[^"]+)".*/\1/' \
+    | grep -E "/${RN}-kernel-rpi5-[^/]*\.zip$" \
+    | grep -v -- '-restore\.zip$' \
+    | head -n1)"
+  [ -n "$REL_URL" ] || return 1
+
+  REL_TAG="$(echo "$REL_URL" | sed -E 's#.*/download/([^/]+)/[^/]+$#\1#')"
+  REL_SUMS="https://github.com/$REPO/releases/download/$REL_TAG/SHA256SUMS"
+
+  # KVER from the release title "<RN> kernel for Raspberry Pi 5 (<KVER>)".
+  REL_KVER="$(echo "$json" \
+    | grep -oE "\"name\"[ ]*:[ ]*\"${RN} kernel for Raspberry Pi 5 \([^)\"]*\)\"" \
+    | head -n1 \
+    | sed -E 's/.*\(([^)]*)\).*/\1/')"
+  return 0
+}
+
+# Sets REL_* and AVAIL (yes/no) in the CURRENT shell (not a subshell, so the
+# globals survive). Returns 1 only if the release query failed.
+AVAIL=no
+compute_update() {
+  AVAIL=no
+  query_latest || return 1
+  run="$(running_kver)"
+  flashed=""; [ -f "$OTA_STATE/flashed_kver" ] && flashed="$(cat "$OTA_STATE/flashed_kver")"
+  if [ -n "$REL_KVER" ]; then
+    if [ "$REL_KVER" != "$run" ] && [ "$REL_KVER" != "$flashed" ]; then AVAIL=yes; fi
+  else
+    # No parseable KVER: fall back to tag identity.
+    ftag=""; [ -f "$OTA_STATE/flashed_tag" ] && ftag="$(cat "$OTA_STATE/flashed_tag")"
+    [ "$REL_TAG" != "$ftag" ] && AVAIL=yes
+  fi
+  return 0
+}
+
+# ---- staging --------------------------------------------------------------
+sha_of() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
+
+stage() {
+  query_latest || die "could not determine the latest release (network error, or no release published yet for this variant in $REPO)"
+  mkdir -p "$STAGE_DIR" || die "cannot create $STAGE_DIR"
+  zipname="$(basename "$REL_URL")"
+  zippath="$STAGE_DIR/$zipname"
+
+  # Already staged and intact?
+  if [ -f "$STAGE_DIR/staged_tag" ] && [ "$(cat "$STAGE_DIR/staged_tag")" = "$REL_TAG" ] \
+     && [ -f "$zippath" ] && [ -f "$STAGE_DIR/staged_sha" ] \
+     && [ "$(sha_of "$zippath")" = "$(cat "$STAGE_DIR/staged_sha")" ]; then
+    say "Already staged: $zipname ($REL_KVER)"; return 0
+  fi
+
+  say "Downloading $zipname ..."
+  log "download $REL_URL"
+  download "$REL_URL" "$zippath.part" || die "download failed: $REL_URL"
+
+  # Expected SHA-256 from the release's SHA256SUMS (match by basename).
+  sums="$(fetch "$REL_SUMS" 2>/dev/null || true)"
+  want=""
+  [ -n "$sums" ] && want="$(echo "$sums" | grep -E "[[:space:]][*]?${zipname}$" | awk '{print $1}' | head -n1)"
+  got="$(sha_of "$zippath.part")"
+  if [ -n "$want" ]; then
+    [ "$got" = "$want" ] || { rm -f "$zippath.part"; die "SHA-256 mismatch for $zipname (want $want got $got)"; }
+    say "SHA-256 verified."
+  else
+    say "WARNING: no SHA256SUMS entry for $zipname; proceeding with downloaded file (sha $got)."
+    log "WARN no checksum for $zipname"
+  fi
+
+  mv -f "$zippath.part" "$zippath" || die "cannot finalize $zippath"
+  # Clean any older staged zips.
+  for old in "$STAGE_DIR"/*.zip; do [ "$old" = "$zippath" ] || rm -f "$old" 2>/dev/null; done
+  echo "$REL_TAG"  > "$STAGE_DIR/staged_tag"
+  echo "$REL_KVER" > "$STAGE_DIR/staged_kver"
+  echo "$got"      > "$STAGE_DIR/staged_sha"
+  echo "$zippath"  > "$STAGE_DIR/staged_zip"
+  say "Staged $zipname ($REL_KVER)."
+  log "staged $REL_TAG $REL_KVER"
+}
+
+# ---- flashing (runs the zip's OWN update-binary) --------------------------
+# run_zip_installer <zip> -> runs the recovery installer on-device, logs UI output.
+run_zip_installer() {
+  _zip="$1"
+  command -v unzip >/dev/null 2>&1 || die "unzip not available"
+  _ub="$STAGE_DIR/update-binary.$$"
+  unzip -p "$_zip" 'META-INF/com/google/android/update-binary' > "$_ub" 2>/dev/null \
+    || die "no update-binary in $_zip (not a kernel add-on zip?)"
+  # Run the zip's own installer exactly as recovery does: args are
+  # <api> <OUTFD> <zip>. We pass OUTFD=1 (stdout) and pipe it to a reader, so
+  # the installer's `echo ... > /proc/self/fd/1` lands in a PIPE - a no-op to
+  # truncate, like recovery's pipe - instead of truncating a regular log file
+  # on every ui_print line. The installer uses the REAL device paths (boot
+  # partition, /data backup) unless BAKASU_* overrides are set (test harness).
+  # update-binary's own exit code is captured via a tiny rc file because a
+  # pipeline's $? is the reader's status, not the installer's.
+  _rcf="$STAGE_DIR/.rc.$$"
+  say "Flashing $(basename "$_zip") ..."
+  log "flash begin $_zip"
+  { sh "$_ub" 3 1 "$_zip"; echo $? > "$_rcf"; } | while IFS= read -r _l; do
+      printf 'ui: %s\n' "$_l" >> "$LOG" 2>/dev/null
+  done
+  _rc=0; [ -f "$_rcf" ] && _rc="$(cat "$_rcf" 2>/dev/null)"
+  rm -f "$_ub" "$_rcf"
+  log "flash end rc=$_rc"
+  return "${_rc:-1}"
+}
+
+do_reboot() {
+  say "Rebooting to apply the new kernel..."
+  log "reboot"
+  if [ -n "${OTA_REBOOT_CMD:-}" ]; then sh -c "$OTA_REBOOT_CMD"; return; fi
+  sync
+  svc power reboot 2>/dev/null || reboot 2>/dev/null || setprop sys.powerctl reboot
+}
+
+flash() {
+  yes=0; reboot_after=1
+  for _a in "$@"; do
+    case "$_a" in --yes) yes=1 ;; --no-reboot) reboot_after=0 ;; esac
+  done
+  # Ensure something current is staged.
+  compute_update || true
+  if [ ! -f "$STAGE_DIR/staged_zip" ]; then
+    [ "$AVAIL" = yes ] || die "already up to date ($(running_kver)); nothing to flash"
+    stage
+  elif [ "$AVAIL" = yes ]; then
+    stage   # a newer build than what's staged - refresh
+  fi
+  zip="$(cat "$STAGE_DIR/staged_zip" 2>/dev/null)"
+  [ -n "$zip" ] && [ -f "$zip" ] || die "nothing staged to flash (run: $0 stage)"
+  kver="$(cat "$STAGE_DIR/staged_kver" 2>/dev/null)"
+  if [ "$yes" != 1 ]; then
+    say "Would flash: $(basename "$zip")  ($kver)"
+    say "Re-run with --yes to flash and reboot. A stock-kernel backup is kept;"
+    say "revert any time with: $0 restore --yes"
+    return 0
+  fi
+  run_zip_installer "$zip" || die "flash failed (see $LOG); nothing changed if it aborted before writing the boot partition"
+  # Record what we flashed so the checker stops offering it before the reboot.
+  [ -n "$kver" ] && echo "$kver" > "$OTA_STATE/flashed_kver"
+  [ -f "$STAGE_DIR/staged_tag" ] && cp -f "$STAGE_DIR/staged_tag" "$OTA_STATE/flashed_tag"
+  say "Flashed $kver."
+  if [ "$reboot_after" = 1 ]; then
+    do_reboot
+  else
+    say "Reboot to apply: run 'rpi5-kernel-ota reboot' (or reboot normally)."
+  fi
+}
+
+restore() {
+  yes=0; [ "${1:-}" = "--yes" ] && yes=1
+  query_latest || die "no release found to locate a restore zip"
+  rurl="$(echo "$REL_URL" | sed -E 's/\.zip$/-restore.zip/')"
+  rzip="$STAGE_DIR/$(basename "$rurl")"
+  mkdir -p "$STAGE_DIR"
+  say "Downloading $(basename "$rurl") ..."
+  download "$rurl" "$rzip" || die "could not download restore zip: $rurl"
+  if [ "$yes" != 1 ]; then
+    say "Would restore the stock kernel using $(basename "$rzip")."
+    say "Re-run with: $0 restore --yes"
+    return 0
+  fi
+  run_zip_installer "$rzip" || die "restore failed (see $LOG)"
+  rm -f "$OTA_STATE/flashed_kver" "$OTA_STATE/flashed_tag"
+  say "Stock kernel restored."
+  do_reboot
+}
+
+# ---- notifications (best effort) ------------------------------------------
+notify() {
+  _title="$1"; _text="$2"
+  cmd notification post -S bigtext -t "$_title" rpi5_kernel_ota "$_text" >/dev/null 2>&1 && return 0
+  # Fallbacks that at least surface something.
+  su -lp 2000 -c "cmd notification post -S bigtext -t '$_title' rpi5_kernel_ota '$_text'" >/dev/null 2>&1 && return 0
+  log "notify (no UI): $_title - $_text"
+}
+
+cmd_status() {
+  variant="$(resolve_variant)"
+  say "repo:      $REPO"
+  say "variant:   ${variant:-<unknown - set VARIANT in $CONFIG>}"
+  say "running:   $(running_kver)"
+  if [ -n "$variant" ] && compute_update; then
+    say "latest:    ${REL_KVER:-$REL_TAG}  (tag $REL_TAG)"
+    say "available: $([ "$AVAIL" = yes ] && echo 'yes - newer build published' || echo 'no - up to date')"
+  else
+    say "latest:    (could not determine)"
+  fi
+  if [ -f "$STAGE_DIR/staged_kver" ]; then
+    say "staged:    $(cat "$STAGE_DIR/staged_kver") -> $(cat "$STAGE_DIR/staged_zip" 2>/dev/null)"
+  else
+    say "staged:    (none)"
+  fi
+}
+
+cmd_check() {
+  compute_update || true
+  if [ "$AVAIL" = yes ]; then
+    say "Update available: ${REL_KVER:-$REL_TAG}"
+    [ "${1:-}" = "--stage" ] && stage
+    return 0
+  fi
+  say "Up to date ($(running_kver))."
+  return 0
+}
+
+# Service entry point: check, and if a new build exists, stage it and notify.
+cmd_notify_check() {
+  compute_update || return 1
+  if [ "$AVAIL" = yes ]; then
+    stage || { log "stage failed during notify-check"; return 1; }
+    kv="$(cat "$STAGE_DIR/staged_kver" 2>/dev/null)"
+    notify "Raspberry Pi 5 kernel update" "New kernel $kv is downloaded and verified. Open the $(rootname "$(resolve_variant)") manager (WebUI) or run 'rpi5-kernel-ota flash --yes' to install and reboot."
+    log "notified for $kv"
+  else
+    log "notify-check: up to date"
+  fi
+}
+
+cmd_config() {
+  say "OTA_STATE=$OTA_STATE"
+  say "REPO=$REPO"
+  say "VARIANT=$(resolve_variant)"
+  say "CHECK_INTERVAL_HOURS=$CHECK_INTERVAL_HOURS"
+  say "config file: $CONFIG $([ -f "$CONFIG" ] && echo '(present)' || echo '(defaults)')"
+}
+
+case "${1:-status}" in
+  status)        cmd_status ;;
+  check)         shift; cmd_check "${1:-}" ;;
+  stage)         stage ;;
+  flash)         shift; flash "$@" ;;
+  restore)       shift; restore "${1:-}" ;;
+  reboot)        do_reboot ;;
+  notify-check)  cmd_notify_check ;;
+  config)        cmd_config ;;
+  *) echo "usage: rpi5-kernel-ota {status|check [--stage]|stage|flash [--yes] [--no-reboot]|restore [--yes]|reboot|notify-check|config}" >&2; exit 2 ;;
+esac

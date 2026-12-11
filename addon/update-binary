@@ -134,6 +134,14 @@ if [ -d "$SRC/overlays" ]; then
 fi
 sync
 
+# Record the installed variant (bakasu/finasu) for the on-device updater
+# (ota/rpi5-kernel-ota) so it knows which releases to track. Best effort - this
+# must never fail the install. BAKASU_OTA_STATE overrides the path for testing.
+OTA_STATE="${BAKASU_OTA_STATE:-/data/adb/rpi5_kernel_ota}"
+if [ "$MODE" = install ] && [ "$DATA_OK" = 1 ] && mkdir -p "$OTA_STATE" 2>/dev/null; then
+  echo "$ROOTNAME" | tr 'A-Z' 'a-z' > "$OTA_STATE/variant" 2>/dev/null || true
+fi
+
 cleanup
 ui_print " "
 if [ "$MODE" = restore ]; then

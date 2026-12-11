@@ -188,6 +188,15 @@ jobs:
           # Smoke-test the installer against a mock Pi 5 boot partition.
           addon/test-addon.sh "dist/$NAME.zip"
 
+      # On-device updater (ota/rpi5-kernel-ota) packaged as a KernelSU/Magisk
+      # module. Variant-agnostic - the same zip works for BakaSU and FinaSU and
+      # detects which is installed at runtime. Published with every release so
+      # it can be installed once and then pull future kernels by itself.
+      - name: Build + test on-device OTA updater module
+        run: |
+          ota/test-ota.sh
+          ota/build-ota-module.sh dist "v1.0.${GITHUB_RUN_NUMBER}"
+
       # SUSFS as a loadable KernelSU module (no kernel patch). Built against the
       # kernel just compiled, so vermagic and CRCs match. The same zip is flashed
       # in the BakaSU or FinaSU manager; it is independent of which root is used.

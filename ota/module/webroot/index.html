@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RPi5 Kernel OTA</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --fg:#1b1f23; --muted:#5b636b; --line:#e3e6ea;
+    --accent:#2f6feb; --accent-fg:#fff; --ok:#1a7f37; --warn:#9a6700; --danger:#b42318;
+    --pre:#0d1117; --pre-fg:#d1d5da;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0d1117; --card:#161b22; --fg:#e6edf3; --muted:#9198a1; --line:#30363d;
+      --accent:#4a8bf0; --accent-fg:#0d1117; --ok:#3fb950; --warn:#d29922; --danger:#f85149;
+      --pre:#010409; --pre-fg:#c9d1d9;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:15px/1.5 -apple-system,Roboto,"Segoe UI",system-ui,sans-serif;
+    padding:16px;max-width:620px;margin:0 auto;-webkit-tap-highlight-color:transparent}
+  h1{font-size:20px;margin:4px 0 2px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+  .row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:14px}
+  .row .k{color:var(--muted)} .row .v{text-align:right;word-break:break-word;max-width:66%}
+  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}
+  .pill.yes{background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--ok)}
+  .pill.no{background:color-mix(in srgb,var(--muted) 22%,transparent);color:var(--muted)}
+  .btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
+  button{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--fg);
+    padding:11px 15px;border-radius:11px;font-size:14px;font-weight:600;cursor:pointer;flex:1 1 auto;min-width:130px}
+  button:active{transform:translateY(1px)}
+  button.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+  button.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 45%,var(--line))}
+  button[disabled]{opacity:.5;pointer-events:none}
+  pre{background:var(--pre);color:var(--pre-fg);border-radius:11px;padding:12px;margin:12px 0 0;
+    font-size:12.5px;white-space:pre-wrap;word-break:break-word;max-height:40vh;overflow:auto}
+  .hint{color:var(--muted);font-size:12.5px;margin-top:10px}
+  .err{color:var(--danger)}
+</style>
+</head>
+<body>
+  <h1>Raspberry&nbsp;Pi&nbsp;5 Kernel OTA</h1>
+  <div class="sub">Flash a new BakaSU / FinaSU kernel straight from Android — no recovery.</div>
+
+  <div class="card" id="statusCard">
+    <div class="row"><span class="k">Variant</span><span class="v" id="s-variant">…</span></div>
+    <div class="row"><span class="k">Running</span><span class="v" id="s-running">…</span></div>
+    <div class="row"><span class="k">Latest</span><span class="v" id="s-latest">…</span></div>
+    <div class="row"><span class="k">Update</span><span class="v" id="s-avail"><span class="pill no">checking…</span></span></div>
+    <div class="row"><span class="k">Staged</span><span class="v" id="s-staged">…</span></div>
+  </div>
+
+  <div class="btns">
+    <button id="b-refresh" onclick="refresh()">Refresh</button>
+    <button id="b-check" onclick="run(['check','--stage'],'Checking & downloading…')">Check &amp; download</button>
+    <button id="b-flash" class="primary" onclick="doFlash()">Flash &amp; reboot</button>
+  </div>
+  <div class="btns" style="margin-top:10px">
+    <button id="b-restore" class="danger" onclick="doRestore()">Restore stock kernel</button>
+  </div>
+  <div class="hint">A stock-kernel backup is kept automatically; “Restore” puts it back. The SD/boot
+    partition is also recoverable from a PC. Nothing flashes or reboots without your tap.</div>
+
+  <pre id="out" hidden></pre>
+
+<script>
+// ---- KernelSU WebUI bridge (callback-style ksu.exec) ----------------------
+function hasKsu(){ return typeof ksu !== 'undefined' && typeof ksu.exec === 'function'; }
+function exec(cmd){
+  return new Promise(function(resolve){
+    if(!hasKsu()){
+      resolve({errno:127,stdout:'',stderr:'This page must be opened from the KernelSU/BakaSU/FinaSU manager (WebUI). '+
+        'From a terminal you can instead run:  su -c \'rpi5-kernel-ota '+cmd.join(' ')+'\''});
+      return;
+    }
+    var name='__cb'+Math.random().toString(36).slice(2);
+    window[name]=function(errno,stdout,stderr){ try{delete window[name];}catch(e){window[name]=undefined;}
+      resolve({errno:errno,stdout:stdout||'',stderr:stderr||''}); };
+    try{ ksu.exec('rpi5-kernel-ota '+cmd.map(shq).join(' '), '{}', name); }
+    catch(e){ resolve({errno:1,stdout:'',stderr:String(e)}); }
+  });
+}
+function shq(s){ return /^[A-Za-z0-9_.\-]+$/.test(s) ? s : "'"+String(s).replace(/'/g,"'\\''")+"'"; }
+
+var out=document.getElementById('out');
+function show(text,isErr){ out.hidden=false; out.textContent=text; out.classList.toggle('err',!!isErr); out.scrollTop=1e9; }
+function busy(on){ ['b-refresh','b-check','b-flash','b-restore'].forEach(function(id){ document.getElementById(id).disabled=on; }); }
+
+function parseStatus(t){
+  var o={}; t.split('\n').forEach(function(l){ var i=l.indexOf(':'); if(i>0) o[l.slice(0,i).trim()]=l.slice(i+1).trim(); });
+  return o;
+}
+async function refresh(){
+  busy(true); setAvail('checking…','no');
+  var r=await exec(['status']);
+  if(r.errno!==0 && !r.stdout){ show(r.stderr||('status failed ('+r.errno+')'),true); busy(false); return; }
+  var s=parseStatus(r.stdout);
+  document.getElementById('s-variant').textContent=s['variant']||'—';
+  document.getElementById('s-running').textContent=s['running']||'—';
+  document.getElementById('s-latest').textContent=s['latest']||'—';
+  document.getElementById('s-staged').textContent=s['staged']||'—';
+  var av=(s['available']||'');
+  if(/^yes/.test(av)) setAvail('available','yes'); else if(/^no/.test(av)) setAvail('up to date','no'); else setAvail(av||'unknown','no');
+  out.hidden=true;
+  busy(false);
+}
+function setAvail(label,cls){ document.getElementById('s-avail').innerHTML='<span class="pill '+cls+'">'+label+'</span>'; }
+
+async function run(cmd,msg){ busy(true); show(msg||('Running '+cmd.join(' ')+'…')); var r=await exec(cmd);
+  show((r.stdout||'')+(r.stderr?('\n'+r.stderr):'')||('done ('+r.errno+')'), r.errno!==0); busy(false); refresh(); return r; }
+
+async function doFlash(){
+  if(!confirm('Download (if needed), verify and flash the latest kernel, then reboot?\n\nA stock-kernel backup is kept so you can revert.')) return;
+  busy(true); show('Flashing… this can take a minute. The device will reboot when done.');
+  // Flash without the immediate in-script reboot so we can show the result first.
+  var r=await exec(['flash','--yes','--no-reboot']);
+  show((r.stdout||'')+(r.stderr?('\n'+r.stderr):''), r.errno!==0);
+  busy(false);
+  if(r.errno===0 && confirm('Flashed. Reboot now to start the new kernel?')) exec(['reboot']);
+  else refresh();
+}
+async function doRestore(){
+  if(!confirm('Flash the stock-kernel restore image and reboot?')) return;
+  run(['restore','--yes'],'Restoring stock kernel…');
+}
+refresh();
+</script>
+</body>
+</html>

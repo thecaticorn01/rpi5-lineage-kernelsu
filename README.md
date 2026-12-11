@@ -151,6 +151,11 @@ Results in `out/target/product/rpi5/`:
   recovery returns to Android.
 * **Updates:** sideload the OTA zip from recovery. The OTA rewrites the boot
   partition, so back up any `config.txt` changes first.
+* **On-device kernel updates (no recovery):** install **`rpi5-kernel-ota.zip`**
+  (published with every release) in the BakaSU/FinaSU manager. It then checks
+  this repo's releases in the background, downloads + verifies new kernels, and
+  lets you flash them from a notification / WebUI with one tap — no recovery
+  trip. See [`ota/README.md`](ota/README.md).
 
 ## Partition layout (SD card)
 
@@ -169,6 +174,8 @@ Results in `out/target/product/rpi5/`:
 ```
 kernel/            BakaSU integration + kernel build (Kleaf), kernel patches, config fragment
 prebuilt/          Kernel built by kernel/build-kernel.sh (Image, DTBs, overlays, modules, config)
+addon/             recovery add-on zip builder + installer (flash the kernel over LineageOS)
+ota/               on-device updater: KernelSU module that flashes new kernels from Android
 manifests/         repo local manifest for LineageOS 24.0 + Raspberry Vanilla
 device-patches/    git-am patches for device/brcm/rpi5 and build/soong
 vendor/bakasu/     optional BakaSU manager prebuilt

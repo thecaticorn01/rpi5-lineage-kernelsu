@@ -1,0 +1,6 @@
+id=rpi5_kernel_ota
+name=RPi5 Kernel OTA (BakaSU/FinaSU)
+version=v1.0.0
+versionCode=1
+author=thecaticorn01
+description=Checks GitHub for new BakaSU/FinaSU kernels and flashes them from Android, no recovery needed. Notifies when a new build is published and downloaded; flash with one tap in this module's WebUI (or run: rpi5-kernel-ota flash --yes).

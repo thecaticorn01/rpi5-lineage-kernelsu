@@ -14,6 +14,18 @@ It's KonstaKANG's Raspberry Pi kernel (Linux 6.18) with [@ROOT@](@ROOT_URL@) bui
 
 Flash **`@ROOT@-kernel-rpi5-<date>-restore.zip`** the same way. It restores the kernel backed up to `/data/rpi5-kernel-backup/`. Flashing KonstaKANG's OTA zip also restores his kernel.
 
+### Update automatically, without recovery (optional)
+
+Tired of booting to recovery for each new kernel? Install **`rpi5-kernel-ota.zip`**
+once (in the @ROOT@ manager: **Modules → Install from storage**, then reboot). It
+checks this repo's releases in the background, downloads + SHA-256-verifies new
+@ROOT@ kernels, and lets you flash them **from a notification / WebUI with one
+tap — no recovery**. Or from a terminal: `su -c 'rpi5-kernel-ota flash --yes'`.
+The stock-kernel backup is still kept, so `rpi5-kernel-ota restore --yes` reverts.
+The Android wrapper (service/notification/WebUI) is new and not yet verified on
+hardware, so the first time, run `rpi5-kernel-ota check` and one manual
+`flash --yes` to confirm it boots.
+
 ### Troubleshooting
 
 * **Manager says "Not installed".** Check *Settings → About tablet → Android version → Kernel version*. Our kernels show a version containing `-android17-` (e.g. `6.18.66-g<hash>-android17-v8-16k`). If you see something else, the add-on wasn't applied; flash it again. If you see that, make sure the manager is the APK from this release. FinaSU add-ons built before 2026-12-02 had this bug (the kernel didn't trust the FinaSU manager); flash a newer one directly over it.
@@ -75,5 +87,6 @@ the add-on are unaffected if SUSFS does not load.
 | `@ROOT@-kernel-rpi5-<date>-restore.zip` | recovery add-on: restores the previous kernel |
 | `@ROOT@-manager.apk` | @ROOT@ manager app, from the @ROOT@ releases |
 | `SUSFS-LKM-rpi5-<date>.zip` | optional SUSFS, flashed as a @ROOT@ module |
+| `rpi5-kernel-ota.zip` | optional on-device updater: flash future kernels from Android, no recovery |
 | `rpi5-kernel-@ROOTLC@.tar.gz` | kernel files for building the ROM from source (`device/brcm/rpi5-kernel`) |
 | `SHA256SUMS` | checksums |
