@@ -91,21 +91,26 @@ kernel_current() {
 }
 
 # Release tag + publish time that addon/fetch-manager-apk.sh would bundle for a
-# root repo: latest *stable* release with an APK, else newest release of any
-# kind (pre-releases included, drafts excluded) with an APK. Prints
-# "<tag>\t<published_at>" or "" if no release has an APK.
+# root repo: the newest full (non-draft, non-prerelease) release if it has an
+# APK, else the newest release of any kind (pre-releases included, drafts
+# excluded) with an APK. Prints "<tag>\t<published_at>", or "" if none.
+#
+# This is ONE call to the releases LIST, deliberately not /releases/latest:
+# that endpoint 404s for a repo that only publishes pre-releases (e.g. BakaSU),
+# and `gh api` prints the 404 body to stdout bypassing --jq, which would leak a
+# JSON error object in place of a tag. The list endpoint returns 200 (an array,
+# possibly empty), so jq always runs. A sanity filter drops anything that still
+# looks like an error body, just in case.
 root_current() {
-  local repo="$1" out=""
-  out=$(gh_api "repos/$repo/releases/latest" --jq '
-          select(any(.assets[]?; (.name|ascii_downcase|endswith(".apk"))))
-          | [.tag_name, (.published_at // .created_at)] | @tsv' 2>/dev/null || true)
-  if [ -z "$out" ]; then
-    out=$(gh_api "repos/$repo/releases?per_page=20" --jq '
-            [ .[] | select(.draft|not)
-                  | select(any(.assets[]?; (.name|ascii_downcase|endswith(".apk")))) ]
-            | (.[0] // empty) | [.tag_name, (.published_at // .created_at)] | @tsv' \
-          2>/dev/null || true)
-  fi
+  local out
+  out=$(gh_api "repos/$1/releases?per_page=30" --jq '
+    def hasapk: any(.assets[]?; (.name|ascii_downcase|endswith(".apk")));
+    ( [ .[] | select(.draft|not) | select(.prerelease|not) ][0] ) as $stable
+    | ( if ($stable != null and ($stable|hasapk)) then $stable
+        else ( [ .[] | select(.draft|not) | select(hasapk) ][0] ) end )
+    | if . == null then empty else [.tag_name, (.published_at // .created_at)] | @tsv end
+  ' 2>/dev/null || true)
+  case "$out" in *'{'*|*'"message"'*|*'"documentation_url"'*) out="" ;; esac
   printf '%s' "$out"
 }
 
