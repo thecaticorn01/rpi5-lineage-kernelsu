@@ -1,0 +1,13 @@
+# Inputs of the last automatic FinaSU kernel build. Written by
+# kernel/autoupdate.sh (.github/workflows/kernel-autoupdate.yml) when it
+# dispatches a FinaSU build; the FinaSU kernel is rebuilt when any of
+# these changes upstream:
+#   kernel  = raspberry-vanilla/android_kernel_brcm_rpi@android-17.0 tip
+#   source  = newest LyraVoid/FinaSU@master commit touching: kernel uapi userspace/nomount/kernel/src
+#   manager = LyraVoid/FinaSU release whose APK is bundled
+#   built   = LyraVoid/FinaSU commit the kernel was built from (for reference)
+# Delete this file to force one rebuild of the FinaSU kernel.
+kernel=17ccd78bb7ceb1b822ae20e5f4c3f7731ba00b11
+source=658b2fbc6c3988e13e42f9287bbb0760b920f517
+manager=v2.0.4
+built=f410f6cb3381ce3a199042cc99b59c50f3964013

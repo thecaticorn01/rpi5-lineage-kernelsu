@@ -1,0 +1,13 @@
+# Inputs of the last automatic BakaSU kernel build. Written by
+# kernel/autoupdate.sh (.github/workflows/kernel-autoupdate.yml) when it
+# dispatches a BakaSU build; the BakaSU kernel is rebuilt when any of
+# these changes upstream:
+#   kernel  = raspberry-vanilla/android_kernel_brcm_rpi@android-17.0 tip
+#   source  = newest Baka-SU/BakaSU@main commit touching: kernel uapi
+#   manager = Baka-SU/BakaSU release whose APK is bundled
+#   built   = Baka-SU/BakaSU commit the kernel was built from (for reference)
+# Delete this file to force one rebuild of the BakaSU kernel.
+kernel=17ccd78bb7ceb1b822ae20e5f4c3f7731ba00b11
+source=903493e7c81f539edce1afd0e47e30176fa1d257
+manager=v4.2.0-rc3
+built=ee6f4c6d95aceb355856382e933b796e32df47d1
