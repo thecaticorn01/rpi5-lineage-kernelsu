@@ -55,9 +55,13 @@ in. SUSFS on 6.18 is experimental (loadable module only; upstream has no native
 
 The exact upstream kernel commit is pinned in [`kernel/KERNEL_REV`](kernel/KERNEL_REV).
 A scheduled workflow ([`kernel-autoupdate.yml`](.github/workflows/kernel-autoupdate.yml))
-watches raspberry-vanilla for new kernel commits and, after a short quiet period,
-bumps that pin and auto-builds/releases a fresh add-on, so the kernel stays current
-on its own.
+watches everything that goes into each kernel: raspberry-vanilla's kernel source
+(rebuilds both variants), BakaSU's and FinaSU's kernel-side code (new commits
+under `kernel/`, `uapi/`, and FinaSU's NoMount driver), and their manager
+releases (each rebuilds only that variant). After a 10-minute quiet period it
+builds and releases a fresh add-on, so the kernels stay current on their own.
+Commits that only touch a manager app or docs don't change the kernel and
+don't trigger a build.
 
 Step-by-step instructions are in [addon/RELEASE_NOTES.md](addon/RELEASE_NOTES.md).
 KonstaKANG asks that his builds not be mirrored, so this repo never

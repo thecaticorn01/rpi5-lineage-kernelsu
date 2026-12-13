@@ -50,15 +50,19 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: kernel-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     name: ${{ matrix.root }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    # One build per variant at a time. Release builds (manual, tag, or the
+    # auto-update's per-variant dispatches) queue behind each other and are
+    # never cancelled - by each other, by a dispatch for the other variant, or
+    # by a push. Plain push/CI builds are grouped separately and do cancel a
+    # superseded CI build of the same variant.
+    concurrency:
+      group: kernel-${{ github.ref }}-${{ matrix.root }}-${{ (inputs.release || startsWith(github.ref, 'refs/tags/kernel-v')) && 'release' || 'ci' }}
+      cancel-in-progress: ${{ !(inputs.release || startsWith(github.ref, 'refs/tags/kernel-v')) }}
     strategy:
       fail-fast: false
       matrix:

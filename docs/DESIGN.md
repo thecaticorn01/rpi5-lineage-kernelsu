@@ -197,18 +197,49 @@ are ignored). This is the single source of truth: the Kernel workflow reads it
 manifest to it, failing the build if the pin does not take. Pinning a SHA keeps
 builds reproducible and records exactly which upstream kernel each release used.
 
-`.github/workflows/kernel-autoupdate.yml` keeps the pin current. It is a
-scheduled poll (every ~10 min) that compares the upstream branch tip to the
-pinned SHA. When they differ it applies a **debounce**: it acts only once the
-newest upstream commit is at least `DEBOUNCE_MINUTES` (10) old, i.e. upstream has
-been quiet that long. Because the check uses the *commit timestamp*, a fresh
-commit during the window pushes the "quiet since" point forward and the wait
-effectively restarts — so a burst of commits collapses into one rebuild, with no
-timer state to store. Once the window passes it rewrites `kernel/KERNEL_REV`,
-commits it, and dispatches the Kernel workflow with `release = true`.
+`.github/workflows/kernel-autoupdate.yml` (logic in `kernel/autoupdate.sh`,
+tested by `kernel/test-autoupdate.sh`) keeps the kernels current. It is a
+scheduled poll (every ~10 min) that compares, per variant, the three upstream
+inputs a kernel is built from against what was last built:
 
-The bump is committed with the default `GITHUB_TOKEN`, whose pushes deliberately
-do **not** trigger other workflows (GitHub's loop guard), so the build starts
+| Input | Where | Rebuilds |
+|---|---|---|
+| kernel | `raspberry-vanilla/android_kernel_brcm_rpi` branch tip | both |
+| source | newest commit on the root's build branch touching a compiled path: BakaSU `main` `kernel/` `uapi/`; FinaSU `master` `kernel/` `uapi/` `userspace/nomount/kernel/src/` | that variant |
+| manager | the release whose APK the build bundles (same choice as `addon/fetch-manager-apk.sh`) | that variant |
+
+`uapi/` is included because `kernel/include/uapi` is a symlink to it in both
+root repos, and FinaSU's NoMount VFS driver is compiled in from its userspace
+tree. Watching the root *source*, not only its releases, matters: the build
+always compiles the root's branch, and BakaSU has gone months between releases
+while its kernel code kept changing. Commits that only touch a manager app,
+ksud, docs or CI produce the same kernel and are ignored.
+
+Changes are **debounced**: an input counts only once its newest commit or
+release is at least `DEBOUNCE_MINUTES` (10) old, i.e. upstream has been quiet
+that long. Because the check uses the upstream *timestamp*, a fresh commit
+during the window pushes the "quiet since" point forward and the wait
+effectively restarts — so a burst of commits collapses into one rebuild, with no
+timer state to store. A variant builds when one of its inputs is ready and none
+is still inside its window.
+
+What each variant was last built from is recorded in
+`kernel/roots/<variant>.state` (`kernel=`, `source=`, `manager=`, `built=`). A
+missing file counts as changed, so a variant with no state is built once to
+establish it; deleting a state file forces one rebuild. The Kernel workflow is
+dispatched with `release = true`, `root` set to only the changed variant(s), and
+`kernel_ref` / `bakasu_ref` / `finasu_ref` pinned to the exact commits that were
+checked, so the recorded state is what was built. `kernel/KERNEL_REV` (the
+default for manual builds) is bumped when an automatic build uses a newer
+kernel. State advances at dispatch; if a build then fails, GitHub emails the
+failure and the run can be re-run from the Actions tab with the same inputs.
+
+In the Kernel workflow, concurrency is per variant: release builds queue behind
+each other and are never cancelled (not by a dispatch for the other variant, and
+not by a push), while plain push/CI builds are grouped separately.
+
+State is committed with the default `GITHUB_TOKEN`, whose pushes deliberately
+do **not** trigger other workflows (GitHub's loop guard), so a build starts
 only from the explicit `workflow_dispatch` — never twice. The device KonstaKANG
 ships (`android_device_brcm_rpi5-kernel`) is built from this same source branch,
 so tracking the branch tip keeps our kernel matched to the LineageOS image the

@@ -1,28 +1,32 @@
 name: Kernel auto-update
 
-# Watches three upstreams and rebuilds ONLY the variant(s) affected when one of
-# them moves and then stays quiet for DEBOUNCE_MINUTES:
+# Rebuilds and releases a variant's kernel whenever something that goes INTO
+# that kernel changes upstream, and has then been quiet for DEBOUNCE_MINUTES:
 #
-#   * kernel source  raspberry-vanilla/android_kernel_brcm_rpi (branch
-#                    $UPSTREAM_BRANCH)              -> rebuilds BOTH variants
-#   * BakaSU manager Baka-SU/BakaSU latest release  -> rebuilds bakasu only
-#   * FinaSU manager LyraVoid/FinaSU latest release -> rebuilds finasu only
+#   * kernel source   raspberry-vanilla/android_kernel_brcm_rpi (android-17.0)
+#                     -> rebuilds BOTH variants
+#   * root kernel-side code, i.e. new commits on the root's build branch that
+#     touch what is compiled into the kernel
+#       BakaSU  Baka-SU/BakaSU@main     kernel/ uapi/                -> bakasu
+#       FinaSU  LyraVoid/FinaSU@master  kernel/ uapi/ NoMount driver -> finasu
+#   * root manager release (the APK bundled with the kernel) -> that variant
 #
-# On a qualifying change it bumps the pinned state (kernel/KERNEL_REV or
-# kernel/roots/<variant>.tag) and dispatches the Kernel workflow with
-# release = true and root set to just the changed variant(s), so a new patched
-# kernel ZIP is built and released automatically.
+# Commits that only touch a root's manager app, ksud, docs or CI do not change
+# the kernel and do not trigger a build by themselves.
 #
-# Debounce (the "wait, and reset the timer on every new change" the request
-# asks for): each poll reads each upstream's current id and its timestamp, and
-# only acts once that id is at least DEBOUNCE_MINUTES old, i.e. the source has
-# been quiet that long. A fresh change during the window moves the timestamp
-# forward, so the clock effectively restarts and a burst yields a single
-# rebuild. Stateless per source - no timer to store; the upstream timestamp IS
-# the timer. Each of the three sources is debounced independently.
+# Debounce ("wait 10 minutes; a new change during the wait restarts it"): an
+# input only counts once its newest commit/release is DEBOUNCE_MINUTES old, and
+# a variant builds only when none of its inputs is still inside that window, so
+# a burst of commits collapses into one build. The upstream timestamp is the
+# timer, so no timer state is stored.
 #
-# All the logic lives in kernel/autoupdate.sh (unit-tested with a mock gh); this
-# workflow just schedules it and hands it a token.
+# What was last built is recorded per variant in kernel/roots/<variant>.state
+# (delete one to force a rebuild of that variant). The build is dispatched with
+# root = only the variant(s) that changed, release = true, and the exact kernel
+# and root commits that were checked here.
+#
+# All the logic lives in kernel/autoupdate.sh (tested by
+# kernel/test-autoupdate.sh with a mock gh); this workflow schedules it.
 
 on:
   schedule:
@@ -38,7 +42,7 @@ on:
         default: false
 
 permissions:
-  contents: write   # commit the KERNEL_REV / root tag bump
+  contents: write   # commit kernel/roots/*.state and the KERNEL_REV bump
   actions: write    # dispatch the Kernel build/release workflow
 
 concurrency:
@@ -49,7 +53,9 @@ env:
   UPSTREAM: raspberry-vanilla/android_kernel_brcm_rpi
   UPSTREAM_BRANCH: android-17.0
   BAKASU_REPO: Baka-SU/BakaSU
+  BAKASU_BRANCH: main
   FINASU_REPO: LyraVoid/FinaSU
+  FINASU_BRANCH: master
   DEBOUNCE_MINUTES: '10'
 
 jobs:
@@ -61,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Check upstreams and, once one is quiet, bump + build the changed variant
+      - name: Check upstreams and build + release the variant(s) that changed
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
