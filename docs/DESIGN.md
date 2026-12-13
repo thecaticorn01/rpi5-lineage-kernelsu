@@ -223,6 +223,15 @@ effectively restarts — so a burst of commits collapses into one rebuild, with 
 timer state to store. A variant builds when one of its inputs is ready and none
 is still inside its window.
 
+GitHub runs schedules on a best-effort basis: despite asking for every 10
+minutes (off the busy top of the hour), it has fired this workflow only every
+several hours. Correctness doesn't depend on the cadence, since the debounce
+uses upstream timestamps. Each run also finishes its own wait. When a change is
+still inside its quiet window, the run stays alive (up to `MAX_WAIT_MINUTES`,
+45) and re-checks when the window ends, rather than leaving it to a scheduled
+run that may be hours away. Running the workflow by hand ("Run workflow")
+checks immediately; its `force` input also skips the quiet window.
+
 What each variant was last built from is recorded in
 `kernel/roots/<variant>.state` (`kernel=`, `source=`, `manager=`, `built=`). A
 missing file counts as changed, so a variant with no state is built once to

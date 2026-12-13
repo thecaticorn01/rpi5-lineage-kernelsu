@@ -92,7 +92,7 @@ echo "PASS"
 
 echo; echo "== 2) nothing moved -> nothing to do, no file touched =="
 before="$(snap)"; run
-has 'dispatch_root=none'; has 'Nothing to do.'
+has 'dispatch_root=none'; has 'Nothing to do.'; hasnt 'NEXT_CHECK_IN'
 [ "$(snap)" = "$before" ] || fail "state changed although nothing moved"
 echo "PASS"
 
@@ -108,6 +108,9 @@ echo; echo "== 4) FinaSU kernel/ commit 2 min ago -> wait (debounce); FORCE -> b
 path "$F" master kernel "$FK2" "$RECENT"; before="$(snap)"; run
 has 'finasu : wait'; has 'dispatch_root=none'
 [ "$(snap)" = "$before" ] || fail "must not record anything while waiting"
+# 10 min window, change 2 min old -> re-check in ~8 min (+30 s margin)
+n="$(printf '%s\n' "$out" | sed -n 's/^NEXT_CHECK_IN=//p')"
+[ -n "$n" ] && [ "$n" -ge 470 ] && [ "$n" -le 540 ] || fail "NEXT_CHECK_IN='$n', expected ~510"
 run FORCE=true
 has 'dispatch_root=finasu'; [ "$(kv finasu source)" = "$FK2" ] || fail "forced build not recorded"
 echo "PASS"
@@ -129,7 +132,7 @@ echo "PASS"
 echo; echo "== 7) kernel moved while FinaSU is mid-burst -> bakasu now, finasu after its quiet window =="
 ktip "$NEWK" "$OLD"; path "$F" master kernel "$FK1" "$RECENT"
 run
-has 'dispatch_root=bakasu'; has "-f kernel_ref=$NEWK"; has 'finasu : wait'
+has 'dispatch_root=bakasu'; has "-f kernel_ref=$NEWK"; has 'finasu : wait'; has 'NEXT_CHECK_IN='
 grep -q "$NEWK" "$D/KERNEL_REV" && grep -q 'Linux 6.18.70' "$D/KERNEL_REV" || fail "KERNEL_REV not bumped"
 [ "$(kv bakasu kernel)" = "$NEWK" ] || fail "bakasu kernel not recorded"
 [ "$(kv finasu kernel)" = "$PIN" ]  || fail "finasu must still record the old kernel"

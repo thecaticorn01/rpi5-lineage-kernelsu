@@ -30,10 +30,13 @@ name: Kernel auto-update
 
 on:
   schedule:
-    # Every 10 minutes. GitHub may delay or coalesce scheduled runs under load,
-    # so treat this as "about every 10-15 min", which is fine: the debounce is
-    # based on upstream timestamps, not on the poll cadence.
-    - cron: '*/10 * * * *'
+    # Asks for every 10 minutes, off the top of the hour (GitHub's busiest
+    # minute, where scheduled runs are most often delayed or dropped). GitHub
+    # treats schedules as best-effort and in practice has fired this far less
+    # often (hours apart), so: correctness never depends on the cadence (the
+    # debounce uses upstream timestamps), each run finishes its own quiet-window
+    # wait (see MAX_WAIT_MINUTES), and "Run workflow" checks immediately.
+    - cron: '7-59/10 * * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -57,10 +60,15 @@ env:
   FINASU_REPO: LyraVoid/FinaSU
   FINASU_BRANCH: master
   DEBOUNCE_MINUTES: '10'
+  # If a change is still inside its quiet window, keep this run alive and
+  # re-check when the window ends (up to this long) instead of leaving it to
+  # the next scheduled run, which may be hours away.
+  MAX_WAIT_MINUTES: '45'
 
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     # Don't run on forks (scheduled workflows otherwise run on every fork's
     # default branch). Pin to this repository.
     if: github.repository == 'thecaticorn01/rpi5-lineage-kernelsu'
@@ -71,4 +79,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
-        run: bash kernel/autoupdate.sh
+        shell: bash
+        run: |
+          deadline=$(( $(date +%s) + MAX_WAIT_MINUTES * 60 ))
+          while :; do
+            bash kernel/autoupdate.sh | tee "$RUNNER_TEMP/poll.txt"
+            next="$(sed -n 's/^NEXT_CHECK_IN=//p' "$RUNNER_TEMP/poll.txt")"
+            [ -n "$next" ] || break   # nothing waiting -> done
+            if [ $(( $(date +%s) + next )) -gt "$deadline" ]; then
+              echo "Still inside a quiet window; the next scheduled run will pick it up."
+              break
+            fi
+            echo "Re-checking in ${next}s, when the quiet window ends..."
+            sleep "$next"
+          done

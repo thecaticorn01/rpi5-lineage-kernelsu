@@ -185,7 +185,7 @@ k_sha=""; k_date=""
 IFS=$'\t' read -r k_sha k_date < <(kernel_current) || true
 echo "kernel : $UPSTREAM@$UPSTREAM_BRANCH tip=$(short "$k_sha") (${k_date:-query failed}), KERNEL_REV=$(short "$pinned_kernel")"
 
-declare -A TIP SRC MGR CK CS CM DECISION FRESH
+declare -A TIP SRC SRC_DATE MGR MGR_DATE CK CS CM DECISION FRESH
 summary=()
 for v in "${VARIANTS[@]}"; do
   f="$STATE_DIR/$v.state"
@@ -194,7 +194,7 @@ for v in "${VARIANTS[@]}"; do
   # shellcheck disable=SC2086 # PATHS is a space-separated list on purpose
   IFS=$'\t' read -r s sd < <(source_current "${REPO[$v]}" "${BRANCH[$v]}" ${PATHS[$v]}) || true
   IFS=$'\t' read -r m md < <(root_current "${REPO[$v]}") || true
-  SRC[$v]=$s; MGR[$v]=$m
+  SRC[$v]=$s; SRC_DATE[$v]=$sd; MGR[$v]=$m; MGR_DATE[$v]=$md
 
   st_k="$(read_kv "$f" kernel)"; st_s="$(read_kv "$f" source)"; st_m="$(read_kv "$f" manager)"
   [ -f "$f" ] && FRESH[$v]=false || FRESH[$v]=true
@@ -233,12 +233,28 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   } >> "$GITHUB_STEP_SUMMARY"
 fi
 
+# Seconds until an input dated <date> has been quiet for the whole window.
+remaining() { local ts; ts=$(epoch "$1"); echo $(( WINDOW - (NOW - ts) )); }
+
+# For a waiting variant, the time until ALL its waiting inputs are quiet; over
+# all waiting variants, the soonest. Printed as NEXT_CHECK_IN=<seconds> so the
+# workflow can re-check within the same run instead of leaving it to the next
+# scheduled poll (GitHub fires those far less often than the cron asks).
+next_check=""
 for v in "${VARIANTS[@]}"; do
   case "${DECISION[$v]}" in
-    wait) echo "waiting: $v changed < ${DEBOUNCE_MINUTES} min ago; a newer change restarts the wait." ;;
+    wait)
+      echo "waiting: $v changed < ${DEBOUNCE_MINUTES} min ago; a newer change restarts the wait."
+      w=0
+      [ "${CK[$v]}" = wait ] && { r=$(remaining "$k_date");          [ "$r" -gt "$w" ] && w=$r; }
+      [ "${CS[$v]}" = wait ] && { r=$(remaining "${SRC_DATE[$v]}");  [ "$r" -gt "$w" ] && w=$r; }
+      [ "${CM[$v]}" = wait ] && { r=$(remaining "${MGR_DATE[$v]}");  [ "$r" -gt "$w" ] && w=$r; }
+      if [ -z "$next_check" ] || [ "$w" -lt "$next_check" ]; then next_check=$w; fi
+      ;;
     skip) echo "::warning::$v: an upstream query failed or found no manager APK release; skipping it this poll." ;;
   esac
 done
+[ -n "$next_check" ] && echo "NEXT_CHECK_IN=$(( next_check + 30 ))"
 
 build=()
 for v in "${VARIANTS[@]}"; do [ "${DECISION[$v]}" = build ] && build+=("$v"); done
