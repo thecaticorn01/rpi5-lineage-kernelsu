@@ -9,5 +9,5 @@
 # Delete this file to force one rebuild of the FinaSU kernel.
 kernel=17ccd78bb7ceb1b822ae20e5f4c3f7731ba00b11
 source=658b2fbc6c3988e13e42f9287bbb0760b920f517
-manager=v2.0.4
-built=f410f6cb3381ce3a199042cc99b59c50f3964013
+manager=v2.0.5
+built=e8e7fd493ffdc6d4e6823031458e7d1aaca41acb
