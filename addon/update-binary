@@ -12,8 +12,6 @@
 
 OUTFD="$2"
 ZIPFILE="$3"
-TMP=/tmp/bakasu-addon
-BOOTMNT=/tmp/bakasu-boot
 BACKUP_ROOT="${BAKASU_BACKUP_ROOT:-/data/rpi5-kernel-backup}"
 # Overridable for testing off-device only.
 MODEL_FILE="${BAKASU_MODEL_FILE:-/proc/device-tree/model}"
@@ -27,6 +25,7 @@ ui_print() {
 cleanup() {
   cd /
   umount "$BOOTMNT" 2>/dev/null
+  rmdir "$BOOTMNT" 2>/dev/null   # only if empty, i.e. really unmounted
   rm -rf "$TMP"
 }
 
@@ -35,6 +34,17 @@ abort() {
   cleanup
   exit 1
 }
+
+# Work dirs. Recovery has a writable /tmp; booted Android (where the on-device
+# updater ota/rpi5-kernel-ota runs this same script) has no /tmp and a
+# read-only /, so fall back to BAKASU_TMPDIR (set by the updater) or /dev/tmp.
+TMPBASE=""
+for d in ${BAKASU_TMPDIR:-} /tmp /dev/tmp; do
+  if mkdir -p "$d" 2>/dev/null && [ -d "$d" ] && [ -w "$d" ]; then TMPBASE="$d"; break; fi
+done
+TMP="$TMPBASE/bakasu-addon"
+BOOTMNT="$TMPBASE/bakasu-boot"
+[ -n "$TMPBASE" ] || { BOOTMNT=/nonexistent; abort "no writable temporary directory"; }
 
 rm -rf "$TMP"
 mkdir -p "$TMP" "$BOOTMNT"

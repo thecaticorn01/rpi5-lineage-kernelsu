@@ -60,6 +60,7 @@
     <button id="b-flash" class="primary" onclick="doFlash()">Flash &amp; reboot</button>
   </div>
   <div class="btns" style="margin-top:10px">
+    <button id="b-log" onclick="run(['log'],'Reading log…')">Show log</button>
     <button id="b-restore" class="danger" onclick="doRestore()">Restore stock kernel</button>
   </div>
   <div class="hint">A stock-kernel backup is kept automatically; “Restore” puts it back. The SD/boot
@@ -88,7 +89,7 @@ function shq(s){ return /^[A-Za-z0-9_.\-]+$/.test(s) ? s : "'"+String(s).replace
 
 var out=document.getElementById('out');
 function show(text,isErr){ out.hidden=false; out.textContent=text; out.classList.toggle('err',!!isErr); out.scrollTop=1e9; }
-function busy(on){ ['b-refresh','b-check','b-flash','b-restore'].forEach(function(id){ document.getElementById(id).disabled=on; }); }
+function busy(on){ ['b-refresh','b-check','b-flash','b-log','b-restore'].forEach(function(id){ document.getElementById(id).disabled=on; }); }
 
 function parseStatus(t){
   var o={}; t.split('\n').forEach(function(l){ var i=l.indexOf(':'); if(i>0) o[l.slice(0,i).trim()]=l.slice(i+1).trim(); });
@@ -105,7 +106,6 @@ async function refresh(){
   document.getElementById('s-staged').textContent=s['staged']||'—';
   var av=(s['available']||'');
   if(/^yes/.test(av)) setAvail('available','yes'); else if(/^no/.test(av)) setAvail('up to date','no'); else setAvail(av||'unknown','no');
-  out.hidden=true;
   busy(false);
 }
 function setAvail(label,cls){ document.getElementById('s-avail').innerHTML='<span class="pill '+cls+'">'+label+'</span>'; }
@@ -115,13 +115,19 @@ async function run(cmd,msg){ busy(true); show(msg||('Running '+cmd.join(' ')+'�
 
 async function doFlash(){
   if(!confirm('Download (if needed), verify and flash the latest kernel, then reboot?\n\nA stock-kernel backup is kept so you can revert.')) return;
-  busy(true); show('Flashing… this can take a minute. The device will reboot when done.');
+  busy(true); show('Downloading (if needed) and flashing… this can take a minute or two.');
   // Flash without the immediate in-script reboot so we can show the result first.
   var r=await exec(['flash','--yes','--no-reboot']);
-  show((r.stdout||'')+(r.stderr?('\n'+r.stderr):''), r.errno!==0);
+  var text=(r.stdout||'')+(r.stderr?('\n'+r.stderr):'');
+  if(r.errno!==0){
+    // Keep the installer's output on screen: it says exactly what went wrong.
+    show((text||('Flash failed (exit '+r.errno+').'))+'\n\nNothing was rebooted. "Show log" has the full details.', true);
+    busy(false); refresh(); return;
+  }
+  show(text);
   busy(false);
-  if(r.errno===0 && confirm('Flashed. Reboot now to start the new kernel?')) exec(['reboot']);
-  else refresh();
+  if(confirm('Flashed. Reboot now to start the new kernel?')){ show(text+'\n\nRebooting…'); exec(['reboot']); }
+  else { show(text+'\n\nReboot whenever you like to start the new kernel.'); refresh(); }
 }
 async function doRestore(){
   if(!confirm('Flash the stock-kernel restore image and reboot?')) return;

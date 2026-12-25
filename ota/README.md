@@ -48,6 +48,7 @@ su -c 'rpi5-kernel-ota status'          # what's running vs. the latest release
 su -c 'rpi5-kernel-ota check'           # is a newer build available?
 su -c 'rpi5-kernel-ota flash --yes'     # download+verify+flash the latest, reboot
 su -c 'rpi5-kernel-ota restore --yes'   # put the stock kernel back, reboot
+su -c 'rpi5-kernel-ota log'             # what happened (last 80 lines of the log)
 ```
 
 `flash` without `--yes` only shows what it *would* do. `flash --yes --no-reboot`
@@ -86,6 +87,15 @@ parsing, version compare, checksum verify, and a full
 the real recovery installer. The flash itself is the **same `update-binary`**
 that recovery flashing already uses and that `addon/test-addon.sh` exercises.
 
+One difference from recovery matters on a booted phone: Android has no `/tmp`
+(and `/` is read-only), where the recovery installer unpacks the zip and mounts
+the boot partition. The updater gives it a work dir at
+`/data/adb/rpi5_kernel_ota/work` instead, including for zips published before
+that was supported (their `/tmp` paths are rewritten before running), and the
+test checks that nothing is mounted under `/tmp`. Updater modules from releases
+made before this fix fail at **Flash & reboot** with no visible error. Install
+the `rpi5-kernel-ota.zip` from a newer release to fix that.
+
 What hasn't been verified on an actual device yet is the Android *wrapper*: the
 boot service, the notification, and the WebUI bridge (these vary a little between
 KernelSU forks). So the first time, please:
@@ -95,7 +105,8 @@ KernelSU forks). So the first time, please:
 3. Keep the matching `*-restore.zip` handy (or use `rpi5-kernel-ota restore`).
 
 If the WebUI button or notification misbehaves on your manager, the command above
-still does the whole job. Please report what your manager does.
+still does the whole job. A failed flash now shows the installer's own error
+in the WebUI, and **Show log** (or `rpi5-kernel-ota log`) has the details.
 
 ## Files
 

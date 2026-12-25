@@ -64,8 +64,9 @@ echo old > "$T/boot/overlays/vc4-kms-v3d.dtbo"
 printf 'kernel=Image\ninitramfs ramdisk.img followkernel\n' > "$T/boot/config.txt"
 cat > "$T/bin/mount" <<SHIM
 #!/bin/sh
-[ "\$1" = -t ] && [ "\$2" = vfat ] && [ -d "\$5" ] && exec $SUDO /bin/mount --bind "\$5" "\$6"
-exit 1
+[ "\$1" = -t ] && [ "\$2" = vfat ] && [ -d "\$5" ] || exit 1
+echo "\$6" >> "$T/mounts.log"
+exec $SUDO /bin/mount --bind "\$5" "\$6"
 SHIM
 printf '#!/bin/sh\nexec %s /bin/umount "$@"\n' "$SUDO" > "$T/bin/umount"
 chmod +x "$T/bin/mount" "$T/bin/umount"
@@ -98,8 +99,23 @@ ota flash
 [ ! -f "$T/state/reboots" ] || fail "dry-run flash rebooted"
 echo "PASS: dry-run flash is inert"
 
+# Booted Android has no /tmp (and a read-only /), unlike recovery: the
+# installer must work - and mount the boot partition - under the updater's own
+# work dir, never /tmp, and that dir must be gone afterwards.
+check_work_dir() { # <label>
+  [ -s "$T/mounts.log" ] || fail "$1: boot partition was never mounted"
+  while IFS= read -r mp; do
+    case "$mp" in "$T/state/work/"*) ;; *) fail "$1: boot partition mounted at '$mp', not under the updater work dir (no /tmp on Android)";; esac
+  done < "$T/mounts.log"
+  [ ! -e "$T/state/work" ] || fail "$1: work dir left behind"
+  ! grep -qF " $T/state/work/" /proc/mounts || fail "$1: boot partition left mounted"
+  rm -f "$T/mounts.log"
+}
+
 echo; echo "== flash --yes (stage + verify + run the zip's update-binary + reboot) =="
-ota flash --yes
+out="$(ota flash --yes)"; echo "$out"
+case "$out" in *"Installing kernel (Image)"*) ;; *) fail "installer progress not shown to the caller";; esac
+check_work_dir "flash"
 unzip -p "$T/assets/$ZNAME.zip" kernel/Image | cmp -s - "$T/boot/Image" || fail "new kernel not installed to boot partition"
 [ "$(cat "$T"/backup/*/Image)" = OLD-KERNEL ] || fail "stock kernel was not backed up"
 [ "$(cat "$T/state/reboots" 2>/dev/null)" = REBOOTED ] || fail "did not reboot after flashing"
@@ -126,6 +142,36 @@ ota restore --yes
 [ "$(cat "$T/boot/Image")" = OLD-KERNEL ] || fail "restore did not put the stock kernel back"
 [ ! -f "$T/state/flashed_kver" ] || fail "restore did not clear flashed_kver"
 echo "PASS: restore"
+
+echo; echo "== already-published zips (installer hard-codes /tmp) still flash from Android =="
+# Recreate the old installer: TMP/BOOTMNT fixed under /tmp, no BAKASU_TMPDIR.
+OLDZ="$T/oldzip"; mkdir -p "$OLDZ"
+( cd "$OLDZ" && unzip -q "$T/assets/$ZNAME.zip" )
+awk '/^TMPBASE=""/{print "TMP=/tmp/bakasu-addon"; print "BOOTMNT=/tmp/bakasu-boot"; skip=1; next}
+     skip && /^\[ -n "\$TMPBASE" \]/ {skip=0; next} !skip' \
+  "$OLDZ/META-INF/com/google/android/update-binary" > "$T/ub.old"
+grep -q '^TMP=/tmp/bakasu-addon$' "$T/ub.old" && ! grep -q TMPBASE "$T/ub.old" || fail "could not build the old-format installer"
+cp "$T/ub.old" "$OLDZ/META-INF/com/google/android/update-binary"
+rm -f "$T/assets/$ZNAME.zip"; ( cd "$OLDZ" && zip -qr "$T/assets/$ZNAME.zip" . )
+( cd "$T/assets" && sha256sum -- *.zip > SHA256SUMS )
+rm -rf "$T/state/staged" "$T/state/reboots"
+out="$(ota flash --yes)"; echo "$out"
+unzip -p "$T/assets/$ZNAME.zip" kernel/Image | cmp -s - "$T/boot/Image" || fail "old-format zip: kernel not installed"
+check_work_dir "old-format flash"
+[ "$(cat "$T/state/reboots" 2>/dev/null)" = REBOOTED ] || fail "old-format zip: did not reboot"
+echo "PASS: old-format zip flashed via the work dir"
+
+echo; echo "== a failing installer: real error shown, no reboot, nothing left mounted =="
+printf 'Raspberry Pi 4 Model B\0' > "$T/model"
+rm -rf "$T/state/staged" "$T/state/reboots" "$T/state/flashed_kver"
+if out="$(ota flash --yes 2>&1)"; then fail "flash succeeded on a non-Pi-5 model"; fi
+echo "$out"
+case "$out" in *"ERROR: this add-on is only for the Raspberry Pi 5 family"*) ;; *) fail "installer error not shown";; esac
+[ ! -f "$T/state/reboots" ] || fail "rebooted after a failed flash"
+[ ! -e "$T/state/work" ] || fail "work dir left behind after a failed flash"
+printf 'Raspberry Pi 5 Model B Rev 1.0\0' > "$T/model"
+case "$(ota log)" in *"flash end rc=1"*) ;; *) fail "'log' does not show the failed flash";; esac
+echo "PASS: failure is visible and safe"
 
 echo; echo "== variant auto-detect from marker when config has none =="
 rm -f "$T/state/variant"; echo finasu > "$T/state/variant"

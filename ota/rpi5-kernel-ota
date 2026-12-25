@@ -20,6 +20,7 @@
 #                     was backed up when the add-on was first installed)
 #   notify-check      (service use) check; stage + post a notification if new
 #   config            print the effective configuration
+#   log               print the last lines of the log
 #
 # Everything lives under $OTA_STATE (default /data/adb/rpi5_kernel_ota). The
 # installed variant is read from $OTA_STATE/variant, which the add-on installer
@@ -213,29 +214,65 @@ stage() {
 }
 
 # ---- flashing (runs the zip's OWN update-binary) --------------------------
+# Remove the installer's work dir - but NEVER while anything is still mounted
+# inside it: the boot partition is mounted there during a flash, and recursing
+# into it would delete the kernel. Returns 1 (and keeps the dir) if a mount
+# cannot be released.
+clear_work() {
+  _w="$1"
+  [ -e "$_w" ] || return 0
+  if grep -qF " $_w/" /proc/mounts 2>/dev/null; then
+    for _m in $(awk -v w="$_w/" 'index($2, w) == 1 {print $2}' /proc/mounts 2>/dev/null); do
+      umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null
+    done
+    if grep -qF " $_w/" /proc/mounts 2>/dev/null; then
+      log "work dir $_w still has a mount; not removing it"
+      return 1
+    fi
+  fi
+  rm -rf "$_w"
+}
+
 # run_zip_installer <zip> -> runs the recovery installer on-device, logs UI output.
 run_zip_installer() {
   _zip="$1"
   command -v unzip >/dev/null 2>&1 || die "unzip not available"
+  mkdir -p "$STAGE_DIR" || die "cannot create $STAGE_DIR"
   _ub="$STAGE_DIR/update-binary.$$"
   unzip -p "$_zip" 'META-INF/com/google/android/update-binary' > "$_ub" 2>/dev/null \
-    || die "no update-binary in $_zip (not a kernel add-on zip?)"
-  # Run the zip's own installer exactly as recovery does: args are
-  # <api> <OUTFD> <zip>. We pass OUTFD=1 (stdout) and pipe it to a reader, so
-  # the installer's `echo ... > /proc/self/fd/1` lands in a PIPE - a no-op to
-  # truncate, like recovery's pipe - instead of truncating a regular log file
-  # on every ui_print line. The installer uses the REAL device paths (boot
-  # partition, /data backup) unless BAKASU_* overrides are set (test harness).
-  # update-binary's own exit code is captured via a tiny rc file because a
-  # pipeline's $? is the reader's status, not the installer's.
+    && [ -s "$_ub" ] || { rm -f "$_ub"; die "no update-binary in $_zip (not a kernel add-on zip?)"; }
+  # The installer is the recovery add-on script. Recovery gives it a writable
+  # /tmp; booted Android has no /tmp and a read-only /, so it gets a work dir
+  # on /data instead. Current zips honor BAKASU_TMPDIR. Zips built before that
+  # (Dec 2026 and earlier) hard-code /tmp, so point those two lines at the work
+  # dir too - otherwise they abort at once with "cannot use /tmp/bakasu-addon".
+  _work="$OTA_STATE/work"
+  clear_work "$_work" || die "$_work is still in use by an earlier flash; reboot and try again"
+  mkdir -p "$_work" || die "cannot create $_work"
+  sed -i -e "s#^TMP=/tmp/#TMP=$_work/#" -e "s#^BOOTMNT=/tmp/#BOOTMNT=$_work/#" "$_ub" \
+    || die "cannot prepare the installer"
+  # Run it exactly as recovery does: args are <api> <OUTFD> <zip>. OUTFD=1
+  # (stdout) is piped to a reader, so the installer's `echo ... >
+  # /proc/self/fd/1` lands in a PIPE - like recovery's - instead of truncating
+  # a regular file on every line. Its "ui_print <text>" lines are shown (so the
+  # WebUI/terminal sees progress and the real error) and logged. The installer
+  # uses the REAL device paths (boot partition, /data backup) unless BAKASU_*
+  # overrides are set (test harness). Its own exit code comes back via a tiny
+  # rc file because a pipeline's $? is the reader's status, not the installer's.
   _rcf="$STAGE_DIR/.rc.$$"
   say "Flashing $(basename "$_zip") ..."
   log "flash begin $_zip"
-  { sh "$_ub" 3 1 "$_zip"; echo $? > "$_rcf"; } | while IFS= read -r _l; do
+  { BAKASU_TMPDIR="$_work" sh "$_ub" 3 1 "$_zip" 2>&1; echo $? > "$_rcf"; } | while IFS= read -r _l; do
       printf 'ui: %s\n' "$_l" >> "$LOG" 2>/dev/null
+      case "$_l" in
+        "ui_print "*) _t="${_l#ui_print }"; [ -n "${_t# }" ] && printf '  %s\n' "$_t" ;;
+        ui_print) ;;
+        *) printf '  %s\n' "$_l" ;;
+      esac
   done
-  _rc=0; [ -f "$_rcf" ] && _rc="$(cat "$_rcf" 2>/dev/null)"
+  _rc=1; [ -f "$_rcf" ] && _rc="$(cat "$_rcf" 2>/dev/null)"
   rm -f "$_ub" "$_rcf"
+  clear_work "$_work" || true
   log "flash end rc=$_rc"
   return "${_rc:-1}"
 }
@@ -369,5 +406,6 @@ case "${1:-status}" in
   reboot)        do_reboot ;;
   notify-check)  cmd_notify_check ;;
   config)        cmd_config ;;
-  *) echo "usage: rpi5-kernel-ota {status|check [--stage]|stage|flash [--yes] [--no-reboot]|restore [--yes]|reboot|notify-check|config}" >&2; exit 2 ;;
+  log)           if [ -f "$LOG" ]; then tail -n 80 "$LOG"; else say "(no log yet: $LOG)"; fi ;;
+  *) echo "usage: rpi5-kernel-ota {status|check [--stage]|stage|flash [--yes] [--no-reboot]|restore [--yes]|reboot|notify-check|config|log}" >&2; exit 2 ;;
 esac
