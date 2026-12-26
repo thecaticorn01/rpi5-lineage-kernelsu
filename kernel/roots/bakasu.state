@@ -8,6 +8,6 @@
 #   built   = Baka-SU/BakaSU commit the kernel was built from (for reference)
 # Delete this file to force one rebuild of the BakaSU kernel.
 kernel=17ccd78bb7ceb1b822ae20e5f4c3f7731ba00b11
-source=e5445ab1c8b64746736bcd84e1ffa5ec4454faa4
+source=591cb52819a0c2fb5f4e3d1cf239eba5a201a842
 manager=v1.0.0
-built=fa2d5e6d9b12ad1afea5e3c36463aca3ef6b42cd
+built=591cb52819a0c2fb5f4e3d1cf239eba5a201a842
