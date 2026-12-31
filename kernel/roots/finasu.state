@@ -8,6 +8,6 @@
 #   built   = LyraVoid/FinaSU commit the kernel was built from (for reference)
 # Delete this file to force one rebuild of the FinaSU kernel.
 kernel=17ccd78bb7ceb1b822ae20e5f4c3f7731ba00b11
-source=fff23464c585d78ec4f87c7d67fc38943c9cbd49
-manager=v2.2.3
-built=b044a4626e2877296747018138ed328c0006a7fa
+source=34e9932bf49b947e40475aea4b28d512b0a89777
+manager=v2.3.0
+built=34e9932bf49b947e40475aea4b28d512b0a89777
